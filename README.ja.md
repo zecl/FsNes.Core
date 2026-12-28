@@ -674,3 +674,5 @@ dotnet fsi .github/scripts/ci/run-rom-tests.fsx all
 ## ライセンス
 
 MIT
+
+FsNes.Core は個人による非公式のプロジェクトで、任天堂および各ゲームの権利者とは関係ありません。市販ゲームの ROM は配布していません。
