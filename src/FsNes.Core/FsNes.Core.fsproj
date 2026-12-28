@@ -168,6 +168,7 @@
 
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)../../nuget/README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../../nuget/icon.png" Pack="true" PackagePath="/" Visible="false" />
     <Content Include="@(Compile)" Pack="true" PackagePath="fable/%(RelativeDir)%(Filename)%(Extension)" Visible="false" />
     <Content Include="$(MSBuildThisFileFullPath)" Pack="true" PackagePath="fable/" Visible="false" />
   </ItemGroup>

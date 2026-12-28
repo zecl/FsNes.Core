@@ -21,6 +21,7 @@
     <RepositoryType>git</RepositoryType>
     <PackageTags>nes;famicom;emulator;6502;fsharp;fable</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
