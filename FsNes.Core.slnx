@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/FsNes.Core/FsNes.Core.fsproj" />
+  <Project Path="src/FsNes.Core.Tests/FsNes.Core.Tests.fsproj" />
+  <Project Path="src/FsNes.Libretro.FSharp/FsNes.Libretro.FSharp.fsproj" />
+  <Project Path="src/FsNes.Libretro.FSharp.Tests/FsNes.Libretro.FSharp.Tests.fsproj" />
+</Solution>

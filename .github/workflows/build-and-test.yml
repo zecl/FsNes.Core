@@ -1,0 +1,188 @@
+name: Build & fast tests
+
+# 非 doc PR で走る速ゲート（FsNes.Core.Tests の Category!=Rom + Fantomas + fable-parity + コメントの検査）。
+# ROM の試験（Category=Rom）は rom-tests.yml。
+# 走らせるマシンは、リポジトリの変数 CI_RUNS_ON で選ぶ（ラベルの JSON の配列）。無ければ GitHub のマシン。
+
+on:
+  # 全 PR で発火させる（base を限定しない）。スタック PR（feature → feature）でも
+  # CI を回すため。base:[main] 限定だと中間ブランチ宛ての PR が素通りしてしまう。
+  # 除外は doc のみ（block-list）。rom-tests.yml の allow-list とは非対称だが意図的。
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  # README のバッジは main の結果を出す。CI_RUNS_ON があるリポジトリでは、この回を飛ばす
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一 PR へ連続 push したとき、古い run をキャンセルして同じチェックの重複を防ぐ。
+# group に workflow 名を含める＝CI と rom-tests 等は別グループで並走可能。
+# workflow_dispatch は PR 番号が無いので github.ref（ブランチ）単位。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    if: ${{ github.event_name != 'push' || !vars.CI_RUNS_ON }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    env:
+      NUGET_PACKAGES: ${{ vars.CI_RUNS_ON && '/opt/nuget-packages' || '/home/runner/.nuget/packages' }}
+      FSNES_TEST_ROMS_CACHE: ${{ vars.CI_RUNS_ON && '/opt/test-roms-cache' || '' }}
+      RUNNER_TOOL_CACHE: /opt/hostedtoolcache
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET (toolcache)
+        if: ${{ vars.CI_RUNS_ON }}
+        run: bash .github/scripts/ci/setup-dotnet-from-toolcache.sh
+
+      - name: Setup .NET
+        if: ${{ !vars.CI_RUNS_ON }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Restore tools
+        run: |
+          mkdir -p "$NUGET_PACKAGES"
+          dotnet tool restore
+
+      - name: Restore dependencies
+        run: dotnet restore src/FsNes.Core.Tests
+
+      - name: Fetch nestest
+        run: dotnet fsi .github/scripts/ci/fetch-test-roms.fsx --suite nestest
+
+      - name: Build
+        run: dotnet build src/FsNes.Core.Tests --no-restore
+
+      - name: Test (fast, Category!=Rom)
+        run: dotnet test src/FsNes.Core.Tests --no-build --filter "Category!=Rom"
+
+      # fantomas は道を 2 つ並べると例外で落ちる（7.x）。1 つずつ渡す
+      - name: Format check (Fantomas)
+        run: |
+          dotnet fantomas src/FsNes.Core --check
+          dotnet fantomas src/FsNes.Core.Tests --check
+          dotnet fantomas src/FsNes.Libretro.FSharp --check
+          dotnet fantomas src/FsNes.Libretro.FSharp.Tests --check
+          dotnet fantomas src/FsNes.Core.Bench --check
+
+      - name: Test (C# から使う。焼いたパッケージを入れて呼ぶ)
+        run: dotnet fsi tools/csharp-tests.fsx
+
+      # 窓と音は CI に無いので、焼けるかだけを見る
+      - name: Build (C# のサンプル)
+        run: dotnet build samples/FsNes.Sample.CSharp
+
+      - name: Test (libretro の F# 境界)
+        run: dotnet test src/FsNes.Libretro.FSharp.Tests
+
+      # 数字は見ない。Core の変更でベンチが焼けなくなったり落ちたりしないかだけを見る
+      - name: Bench (nestest で短く回す)
+        run: dotnet run --project src/FsNes.Core.Bench -c Release -- --warmup 10 --frames 250 samples/test-roms/nestest.nes
+
+  # native ↔ Fable-JS の挙動 parity ゲート（tools/fable-parity/README.md 参照）。
+  # FsNes.Core は Fable で JS にも transpile されるが、
+  # Fable-JS は 8/16bit 整数の同型内算術をマスクしないため、Core の変更が JS 側を
+  # silent に壊し得る。nestest（全 opcode）＋stackwrap（SP/割り込み push の wrap）の
+  # CPU トレースを両ランタイムで生成して diff し、不一致なら CI を落とす。
+  fable-parity:
+    if: ${{ github.event_name != 'push' || !vars.CI_RUNS_ON }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    env:
+      NUGET_PACKAGES: ${{ vars.CI_RUNS_ON && '/opt/nuget-packages' || '/home/runner/.nuget/packages' }}
+      FSNES_TEST_ROMS_CACHE: ${{ vars.CI_RUNS_ON && '/opt/test-roms-cache' || '' }}
+      RUNNER_TOOL_CACHE: /opt/hostedtoolcache
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET (toolcache)
+        if: ${{ vars.CI_RUNS_ON }}
+        run: bash .github/scripts/ci/setup-dotnet-from-toolcache.sh
+
+      - name: Setup .NET
+        if: ${{ !vars.CI_RUNS_ON }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Restore tools
+        run: |
+          mkdir -p "$NUGET_PACKAGES"
+          dotnet tool restore
+
+      # Core にはコメントを書かない。文字列の中の // と演算子の (*) は数えない
+      - name: Check no comments in Core
+        run: |
+          dotnet fsi tools/core-comments/test.fsx
+          dotnet fsi tools/core-comments/check.fsx
+
+      - name: Restore dependencies
+        run: dotnet restore tools/fable-parity/Parity.fsproj
+
+      - name: Fetch nestest
+        run: dotnet fsi .github/scripts/ci/fetch-test-roms.fsx --suite nestest
+
+      - name: Build Core (native)
+        run: dotnet build src/FsNes.Core --no-restore
+
+      - name: Generate stackwrap ROM
+        run: |
+          dotnet fsi tools/fable-parity/make-stackwrap-rom.fsx tools/fable-parity/stackwrap.nes
+          dotnet fsi tools/fable-parity/make-ppudata-rom.fsx tools/fable-parity/ppudata.nes
+          dotnet fsi tools/fable-parity/make-pagecross-jsr-rom.fsx tools/fable-parity/pagecross-jsr.nes
+
+      - name: Generate native golden traces
+        run: |
+          dotnet fsi tools/fable-parity/trace-native.fsx samples/test-roms/nestest.nes 9000 tools/fable-parity/native.trace.txt --nestest
+          dotnet fsi tools/fable-parity/trace-native.fsx tools/fable-parity/stackwrap.nes 60 tools/fable-parity/native-sw.trace.txt
+          dotnet fsi tools/fable-parity/trace-native.fsx tools/fable-parity/ppudata.nes 16400 tools/fable-parity/native-pd.trace.txt
+          dotnet fsi tools/fable-parity/trace-native.fsx tools/fable-parity/pagecross-jsr.nes 60 tools/fable-parity/native-pj.trace.txt
+          dotnet fsi tools/fable-parity/trace-frames-native.fsx samples/test-roms/nestest.nes 300 tools/fable-parity/native-f.trace.txt
+          dotnet fsi tools/fable-parity/savestate-native.fsx save samples/test-roms/nestest.nes 300 tools/fable-parity/native.state.json tools/fable-parity/native-state.trace.txt
+
+      - name: Transpile Core to JS (Fable)
+        run: dotnet fable tools/fable-parity -o tools/fable-parity/build
+
+      # 乗算フリー CRC32 でも JS の signed int32 化で崩れ得るため、既知 4 ベクタを JS 側で走らせ
+      # .NET と同一リテラル（HeaderOverrideTests.fs で pin）を出すか検証する。
+      - name: Assert CRC32 .NET==JS parity
+        run: node tools/fable-parity/build/Crc32Parity.js
+
+      - name: Generate JS traces
+        run: |
+          node tools/fable-parity/build/TraceJs.js samples/test-roms/nestest.nes 9000 tools/fable-parity/js.trace.txt --nestest
+          node tools/fable-parity/build/TraceJs.js tools/fable-parity/stackwrap.nes 60 tools/fable-parity/js-sw.trace.txt
+          node tools/fable-parity/build/TraceJs.js tools/fable-parity/ppudata.nes 16400 tools/fable-parity/js-pd.trace.txt
+          node tools/fable-parity/build/TraceJs.js tools/fable-parity/pagecross-jsr.nes 60 tools/fable-parity/js-pj.trace.txt
+          node tools/fable-parity/build/TraceFrames.js samples/test-roms/nestest.nes 300 tools/fable-parity/js-f.trace.txt
+          # セーブステート。native が書いたものを JS で読み、JS が書き直したものを native で読む
+          node tools/fable-parity/build/SaveStateJs.js samples/test-roms/nestest.nes tools/fable-parity/native.state.json tools/fable-parity/js.state.json tools/fable-parity/js-state.trace.txt
+          dotnet fsi tools/fable-parity/savestate-native.fsx load samples/test-roms/nestest.nes tools/fable-parity/js.state.json tools/fable-parity/native-state2.trace.txt
+
+      - name: Assert parity (diff は不一致で non-zero＝CI 落ち)
+        run: |
+          diff tools/fable-parity/native.trace.txt tools/fable-parity/js.trace.txt
+          diff tools/fable-parity/native-sw.trace.txt tools/fable-parity/js-sw.trace.txt
+          diff tools/fable-parity/native-pd.trace.txt tools/fable-parity/js-pd.trace.txt
+          diff tools/fable-parity/native-pj.trace.txt tools/fable-parity/js-pj.trace.txt
+          diff tools/fable-parity/native-f.trace.txt tools/fable-parity/js-f.trace.txt
+          diff tools/fable-parity/native-state.trace.txt tools/fable-parity/js-state.trace.txt
+          diff tools/fable-parity/native-state.trace.txt tools/fable-parity/native-state2.trace.txt

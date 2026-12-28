@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+# 試験 ROM の sha256。ファイル名に access などが入ると、隣の sha256 が鍵に見える。
+[[allowlists]]
+description = "試験 ROM の一覧の sha256"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^\.github/scripts/ci/test-roms\.fs$''']
+regexes = ['''^[0-9a-f]{64}$''']

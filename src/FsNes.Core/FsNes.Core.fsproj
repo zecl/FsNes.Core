@@ -1,0 +1,175 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>true</IsPackable>
+    <Tailcalls>false</Tailcalls>
+    <PackageId>FsNes.Core</PackageId>
+    <Description>A blazing fast, accurate NES / Famicom emulator core written in F#.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FsNes.Core.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="FastArray.fs" />
+    <Compile Include="Cpu/CpuError.fs" />
+    <Compile Include="Cpu/CpuState.fs" />
+    <Compile Include="Cpu/AddressingMode.fs" />
+    <Compile Include="Ppu/PpuState.fs" />
+    <Compile Include="Ppu/PpuMemory.fs" />
+    <Compile Include="Ppu/Palette.fs" />
+    <Compile Include="Ppu/PalFile.fs" />
+    <Compile Include="Ppu/PpuBus.fs" />
+    <Compile Include="Ppu/PpuBackdrop.fs" />
+    <Compile Include="Ppu/PpuRegisters.fs" />
+    <Compile Include="Ppu/PpuBgLineDotnet.fs" />
+    <Compile Include="Ppu/PpuBgLineJs.fs" />
+    <Compile Include="Ppu/PpuBackground.fs" />
+    <Compile Include="Ppu/PpuTiming.fs" />
+    <Compile Include="Ppu/PpuSprites.fs" />
+    <Compile Include="Ppu/PpuFetch.fs" />
+    <Compile Include="Ppu/Ppu.fs" />
+    <Compile Include="Ppu/PatternRender.fs" />
+    <Compile Include="Ppu/NametableRender.fs" />
+    <Compile Include="Cartridge/Cartridge.fs" />
+    <Compile Include="Cartridge/HeaderOverride.fs" />
+    <Compile Include="Cartridge/Nsf.fs" />
+    <Compile Include="Mapper/Mapper0.fs" />
+    <Compile Include="Mapper/Mapper1.fs" />
+    <Compile Include="Mapper/Mapper2.fs" />
+    <Compile Include="Mapper/Mapper7.fs" />
+    <Compile Include="Mapper/Mapper3.fs" />
+    <Compile Include="Mapper/Mapper4.fs" />
+    <Compile Include="Mapper/Mapper66.fs" />
+    <Compile Include="Mapper/Mapper77.fs" />
+    <Compile Include="Mapper/Mapper210.fs" />
+    <Compile Include="Mapper/Mapper11.fs" />
+    <Compile Include="Mapper/Mapper71.fs" />
+    <Compile Include="Mapper/Mapper9.fs" />
+    <Compile Include="Mapper/Mapper10.fs" />
+    <Compile Include="Mapper/Mmc2Latch.fs" />
+    <Compile Include="Mapper/Mmc2LatchUnit.fs" />
+    <Compile Include="Mapper/Mmc3Irq.fs" />
+    <Compile Include="Mapper/Vrc.fs" />
+    <Compile Include="Mapper/VrcIrq.fs" />
+    <Compile Include="Mapper/Vrc6.fs" />
+    <Compile Include="Mapper/ExpansionVolume.fs" />
+    <Compile Include="Mapper/Vrc6Audio.fs" />
+    <Compile Include="Mapper/Vrc1.fs" />
+    <Compile Include="Mapper/Vrc3Irq.fs" />
+    <Compile Include="Mapper/Vrc3.fs" />
+    <Compile Include="Mapper/BandaiFcgIrq.fs" />
+    <Compile Include="Mapper/Fme7Irq.fs" />
+    <Compile Include="Mapper/Fme7.fs" />
+    <Compile Include="Mapper/Fme75BAudio.fs" />
+    <Compile Include="Mapper/SerialEeprom.fs" />
+    <Compile Include="Mapper/BandaiFcg.fs" />
+    <Compile Include="Mapper/Mapper76.fs" />
+    <Compile Include="Mapper/Mapper206.fs" />
+    <Compile Include="Mapper/Mapper95.fs" />
+    <Compile Include="Mapper/Mapper80.fs" />
+    <Compile Include="Mapper/JalecoSs88006Irq.fs" />
+    <Compile Include="Mapper/Mapper18.fs" />
+    <Compile Include="Mapper/Namco163Irq.fs" />
+    <Compile Include="Mapper/Namco163Audio.fs" />
+    <Compile Include="Mapper/Namco163.fs" />
+    <Compile Include="Mapper/Mapper5.fs" />
+    <Compile Include="Apu/LengthCounter.fs" />
+    <Compile Include="Apu/PulseChannel.fs" />
+    <Compile Include="Mapper/Mmc5Audio.fs" />
+    <Compile Include="Mapper/Mmc5Runtime.fs" />
+    <Compile Include="Mapper/Mmc5Irq.fs" />
+    <Compile Include="Mapper/Vrc7.fs" />
+    <Compile Include="Mapper/Vrc7Audio.fs" />
+    <Compile Include="Mapper/IremH3001Irq.fs" />
+    <Compile Include="Mapper/Mapper65.fs" />
+    <Compile Include="Mapper/Mapper68.fs" />
+    <Compile Include="Mapper/Sunsoft3Irq.fs" />
+    <Compile Include="Mapper/Mapper67.fs" />
+    <Compile Include="Mapper/Mapper33.fs" />
+    <Compile Include="Mapper/Mapper48.fs" />
+    <Compile Include="Mapper/Mapper86.fs" />
+    <Compile Include="Mapper/Mapper32.fs" />
+    <Compile Include="Mapper/Mapper87.fs" />
+    <Compile Include="Mapper/Mapper184.fs" />
+    <Compile Include="Mapper/Mapper97.fs" />
+    <Compile Include="Mapper/Mapper185.fs" />
+    <Compile Include="Mapper/Mapper70.fs" />
+    <Compile Include="Mapper/Mapper82.fs" />
+    <Compile Include="Mapper/Mapper180.fs" />
+    <Compile Include="Mapper/Mapper118.fs" />
+    <Compile Include="Mapper/Mapper72.fs" />
+    <Compile Include="Mapper/Mapper78.fs" />
+    <Compile Include="Mapper/Mapper93.fs" />
+    <Compile Include="Mapper/Mapper89.fs" />
+    <Compile Include="Mapper/Mapper96.fs" />
+    <Compile Include="Mapper/Mapper88.fs" />
+    <Compile Include="Mapper/Mapper13.fs" />
+    <Compile Include="Mapper/Mapper34.fs" />
+    <Compile Include="Mapper/Mapper232.fs" />
+    <Compile Include="Mapper/Mapper31.fs" />
+    <Compile Include="Mapper/Mapper228.fs" />
+    <Compile Include="Mapper/Mapper28.fs" />
+    <Compile Include="Mapper/MapperNsf.fs" />
+    <Compile Include="Mapper/MapperState.fs" />
+    <Compile Include="Input/NesButton.fs" />
+    <Compile Include="Input/Controller.fs" />
+    <Compile Include="Input/HyperShot.fs" />
+    <Compile Include="Input/OekaTablet.fs" />
+    <Compile Include="Input/Zapper.fs" />
+    <Compile Include="Input/Paddle.fs" />
+    <Compile Include="Input/Microphone.fs" />
+    <Compile Include="Input/FamilyKeyboard.fs" />
+    <Compile Include="Apu/FrameCounter.fs" />
+    <Compile Include="Apu/TriangleChannel.fs" />
+    <Compile Include="Apu/NoiseChannel.fs" />
+    <Compile Include="Apu/DmcChannel.fs" />
+    <Compile Include="Apu/Mixer.fs" />
+    <Compile Include="Apu/AudioBuffer.fs" />
+    <Compile Include="Apu/ApuState.fs" />
+    <Compile Include="Apu/Apu.fs" />
+    <Compile Include="Apu/DmcDma.fs" />
+    <Compile Include="Bus/CpuPpuSync.fs" />
+    <Compile Include="Bus/BusTap.fs" />
+    <Compile Include="Bus/Cheats.fs" />
+    <Compile Include="Bus/BusState.fs" />
+    <Compile Include="Bus/Bus.fs" />
+    <Compile Include="Cartridge/INes.fs" />
+    <Compile Include="Cartridge/SoftPatch.fs" />
+    <Compile Include="Cpu/CpuStepContext.fs" />
+    <Compile Include="Cpu/Addressing.fs" />
+    <Compile Include="Cpu/Instruction.fs" />
+    <Compile Include="Cpu/Interrupt.fs" />
+    <Compile Include="Cpu/Execute.fs" />
+    <Compile Include="Cpu/OpcodeTable.fs" />
+    <Compile Include="Cpu/Disassembler.fs" />
+    <Compile Include="Cpu/CpuTrace.fs" />
+    <Compile Include="Cpu/StepOver.fs" />
+    <Compile Include="Cpu/Cpu.fs" />
+    <Compile Include="Cpu/QuietCpu.fs" />
+    <Compile Include="Emulator/IEmulator.fs" />
+    <Compile Include="Sha256.fs" />
+    <Compile Include="Emulator/SaveStateDto.fs" />
+    <Compile Include="Emulator/NesMachine.fs" />
+    <Compile Include="Emulator/OamView.fs" />
+    <Compile Include="Emulator/SaveState.fs" />
+    <Compile Include="Emulator/NsfPlayer.fs" />
+    <Compile Include="Emulator/NesEmulator.fs" />
+    <Compile Include="Emulator/LoadUndo.fs" />
+    <Compile Include="CSharp/Nes.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Thoth.Json" Version="10.5.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../../nuget/README.md" Pack="true" PackagePath="/" Visible="false" />
+    <Content Include="@(Compile)" Pack="true" PackagePath="fable/%(RelativeDir)%(Filename)%(Extension)" Visible="false" />
+    <Content Include="$(MSBuildThisFileFullPath)" Pack="true" PackagePath="fable/" Visible="false" />
+  </ItemGroup>
+
+</Project>

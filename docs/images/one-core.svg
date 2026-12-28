@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" shape-rendering="crispEdges" role="img" aria-labelledby="t d"><title id="t">One F# core, everywhere</title><desc id="d">FsNes.Core (CPU, PPU, APU, bus and mappers, written in F#) runs on .NET, in C# apps, in the browser as JavaScript, in RetroArch, and inside your own tools.</desc>
+<rect width="1200" height="600" rx="18" fill="#17131f" shape-rendering="auto"/>
+<rect x="258" y="52" width="700" height="220" fill="#0c0911"/>
+<rect x="250" y="44" width="700" height="220" fill="#b3202c"/>
+<rect x="260" y="54" width="680" height="200" fill="#f4ead2"/>
+<text x="288" y="110" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="42" font-weight="800" fill="#2a1a1a" text-anchor="start">FsNes.Core</text>
+<text x="288" y="141" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="19" font-weight="400" fill="#5b4540" text-anchor="start">One NES core, written in F#</text>
+<defs><linearGradient id="fs"><stop offset="0" stop-color="#1f6fa3"/><stop offset="1" stop-color="#2597bf"/></linearGradient></defs>
+<rect x="776" y="80" width="136" height="38" fill="url(#fs)"/>
+<text x="844" y="106" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">100% F#</text>
+<rect x="288" y="166" width="116" height="66" fill="#2a1a1a"/>
+<text x="346.0" y="195" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="22" font-weight="700" fill="#f7c948" text-anchor="middle">CPU</text>
+<text x="346.0" y="218" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="400" fill="#f4ead2" text-anchor="middle">6502</text>
+<rect x="415" y="166" width="116" height="66" fill="#2a1a1a"/>
+<text x="473.0" y="195" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="22" font-weight="700" fill="#f7c948" text-anchor="middle">PPU</text>
+<text x="473.0" y="218" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="400" fill="#f4ead2" text-anchor="middle">picture</text>
+<rect x="542" y="166" width="116" height="66" fill="#2a1a1a"/>
+<text x="600.0" y="195" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="22" font-weight="700" fill="#f7c948" text-anchor="middle">APU</text>
+<text x="600.0" y="218" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="400" fill="#f4ead2" text-anchor="middle">sound</text>
+<rect x="669" y="166" width="116" height="66" fill="#2a1a1a"/>
+<text x="727.0" y="195" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="22" font-weight="700" fill="#f7c948" text-anchor="middle">Bus</text>
+<text x="727.0" y="218" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="400" fill="#f4ead2" text-anchor="middle">DMA, sync</text>
+<rect x="796" y="166" width="116" height="66" fill="#2a1a1a"/>
+<text x="854.0" y="195" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="22" font-weight="700" fill="#f7c948" text-anchor="middle">Mapper</text>
+<text x="854.0" y="218" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="400" fill="#f4ead2" text-anchor="middle">67 types</text>
+<path d="M600.0 264 V318" stroke="#f4ead2" stroke-width="6" fill="none"/>
+<path d="M141.0 318 H1059.0" stroke="#f4ead2" stroke-width="6" fill="none"/>
+<path d="M144.0 318 V358" stroke="#f4ead2" stroke-width="6"/>
+<rect x="129.0" y="348" width="30" height="6" fill="#f4ead2"/>
+<rect x="135.0" y="354" width="18" height="6" fill="#f4ead2"/>
+<rect x="141.0" y="360" width="6" height="6" fill="#f4ead2"/>
+<rect x="40.0" y="372" width="208" height="184" fill="#262033"/><rect x="40.0" y="372" width="208" height="8" fill="#6f8cff"/>
+<rect x="119.0" y="397" width="50" height="5" fill="#6f8cff"/>
+<rect x="119.0" y="402" width="5" height="5" fill="#6f8cff"/>
+<rect x="164.0" y="402" width="5" height="5" fill="#6f8cff"/>
+<rect x="119.0" y="407" width="5" height="5" fill="#6f8cff"/>
+<rect x="129.0" y="407" width="5" height="5" fill="#6f8cff"/>
+<rect x="164.0" y="407" width="5" height="5" fill="#6f8cff"/>
+<rect x="119.0" y="412" width="5" height="5" fill="#6f8cff"/>
+<rect x="134.0" y="412" width="5" height="5" fill="#6f8cff"/>
+<rect x="164.0" y="412" width="5" height="5" fill="#6f8cff"/>
+<rect x="119.0" y="417" width="5" height="5" fill="#6f8cff"/>
+<rect x="129.0" y="417" width="5" height="5" fill="#6f8cff"/>
+<rect x="144.0" y="417" width="10" height="5" fill="#6f8cff"/>
+<rect x="164.0" y="417" width="5" height="5" fill="#6f8cff"/>
+<rect x="119.0" y="422" width="5" height="5" fill="#6f8cff"/>
+<rect x="164.0" y="422" width="5" height="5" fill="#6f8cff"/>
+<rect x="119.0" y="427" width="50" height="5" fill="#6f8cff"/>
+<rect x="134.0" y="432" width="20" height="5" fill="#6f8cff"/>
+<rect x="124.0" y="437" width="40" height="5" fill="#6f8cff"/>
+<text x="144.0" y="478" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">.NET</text>
+<text x="144.0" y="509" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">JIT or NativeAOT</text>
+<text x="144.0" y="532" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">no native deps</text>
+<path d="M372.0 318 V358" stroke="#f4ead2" stroke-width="6"/>
+<rect x="357.0" y="348" width="30" height="6" fill="#f4ead2"/>
+<rect x="363.0" y="354" width="18" height="6" fill="#f4ead2"/>
+<rect x="369.0" y="360" width="6" height="6" fill="#f4ead2"/>
+<rect x="268.0" y="372" width="208" height="184" fill="#262033"/><rect x="268.0" y="372" width="208" height="8" fill="#54c27a"/>
+<rect x="347.0" y="397" width="20" height="5" fill="#54c27a"/>
+<rect x="342.0" y="402" width="10" height="5" fill="#54c27a"/>
+<rect x="362.0" y="402" width="10" height="5" fill="#54c27a"/>
+<rect x="377.0" y="402" width="5" height="5" fill="#54c27a"/>
+<rect x="387.0" y="402" width="5" height="5" fill="#54c27a"/>
+<rect x="342.0" y="407" width="10" height="5" fill="#54c27a"/>
+<rect x="377.0" y="407" width="5" height="5" fill="#54c27a"/>
+<rect x="387.0" y="407" width="5" height="5" fill="#54c27a"/>
+<rect x="342.0" y="412" width="10" height="5" fill="#54c27a"/>
+<rect x="372.0" y="412" width="25" height="5" fill="#54c27a"/>
+<rect x="342.0" y="417" width="10" height="5" fill="#54c27a"/>
+<rect x="377.0" y="417" width="5" height="5" fill="#54c27a"/>
+<rect x="387.0" y="417" width="5" height="5" fill="#54c27a"/>
+<rect x="342.0" y="422" width="10" height="5" fill="#54c27a"/>
+<rect x="372.0" y="422" width="25" height="5" fill="#54c27a"/>
+<rect x="342.0" y="427" width="10" height="5" fill="#54c27a"/>
+<rect x="377.0" y="427" width="5" height="5" fill="#54c27a"/>
+<rect x="387.0" y="427" width="5" height="5" fill="#54c27a"/>
+<rect x="342.0" y="432" width="10" height="5" fill="#54c27a"/>
+<rect x="362.0" y="432" width="10" height="5" fill="#54c27a"/>
+<rect x="377.0" y="432" width="5" height="5" fill="#54c27a"/>
+<rect x="387.0" y="432" width="5" height="5" fill="#54c27a"/>
+<rect x="347.0" y="437" width="20" height="5" fill="#54c27a"/>
+<text x="372.0" y="478" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">C# apps</text>
+<text x="372.0" y="509" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">C# API in the</text>
+<text x="372.0" y="532" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">same package</text>
+<path d="M600.0 318 V358" stroke="#f4ead2" stroke-width="6"/>
+<rect x="585.0" y="348" width="30" height="6" fill="#f4ead2"/>
+<rect x="591.0" y="354" width="18" height="6" fill="#f4ead2"/>
+<rect x="597.0" y="360" width="6" height="6" fill="#f4ead2"/>
+<rect x="496.0" y="372" width="208" height="184" fill="#262033"/><rect x="496.0" y="372" width="208" height="8" fill="#f7c948"/>
+<rect x="570.0" y="397" width="60" height="5" fill="#f7c948"/>
+<rect x="570.0" y="402" width="5" height="5" fill="#f7c948"/>
+<rect x="580.0" y="402" width="5" height="5" fill="#f7c948"/>
+<rect x="590.0" y="402" width="5" height="5" fill="#f7c948"/>
+<rect x="625.0" y="402" width="5" height="5" fill="#f7c948"/>
+<rect x="570.0" y="407" width="60" height="5" fill="#f7c948"/>
+<rect x="570.0" y="412" width="5" height="5" fill="#f7c948"/>
+<rect x="625.0" y="412" width="5" height="5" fill="#f7c948"/>
+<rect x="570.0" y="417" width="5" height="5" fill="#f7c948"/>
+<rect x="595.0" y="417" width="5" height="5" fill="#f7c948"/>
+<rect x="625.0" y="417" width="5" height="5" fill="#f7c948"/>
+<rect x="570.0" y="422" width="5" height="5" fill="#f7c948"/>
+<rect x="595.0" y="422" width="15" height="5" fill="#f7c948"/>
+<rect x="625.0" y="422" width="5" height="5" fill="#f7c948"/>
+<rect x="570.0" y="427" width="5" height="5" fill="#f7c948"/>
+<rect x="595.0" y="427" width="5" height="5" fill="#f7c948"/>
+<rect x="625.0" y="427" width="5" height="5" fill="#f7c948"/>
+<rect x="570.0" y="432" width="5" height="5" fill="#f7c948"/>
+<rect x="625.0" y="432" width="5" height="5" fill="#f7c948"/>
+<rect x="570.0" y="437" width="60" height="5" fill="#f7c948"/>
+<text x="600.0" y="478" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">Browser</text>
+<text x="600.0" y="509" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">plain JavaScript,</text>
+<text x="600.0" y="532" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">built with Fable</text>
+<path d="M828.0 318 V358" stroke="#f4ead2" stroke-width="6"/>
+<rect x="813.0" y="348" width="30" height="6" fill="#f4ead2"/>
+<rect x="819.0" y="354" width="18" height="6" fill="#f4ead2"/>
+<rect x="825.0" y="360" width="6" height="6" fill="#f4ead2"/>
+<rect x="724.0" y="372" width="208" height="184" fill="#262033"/><rect x="724.0" y="372" width="208" height="8" fill="#ff8a5c"/>
+<rect x="803.0" y="402" width="50" height="5" fill="#ff8a5c"/>
+<rect x="798.0" y="407" width="5" height="5" fill="#ff8a5c"/>
+<rect x="853.0" y="407" width="5" height="5" fill="#ff8a5c"/>
+<rect x="798.0" y="412" width="5" height="5" fill="#ff8a5c"/>
+<rect x="808.0" y="412" width="5" height="5" fill="#ff8a5c"/>
+<rect x="833.0" y="412" width="10" height="5" fill="#ff8a5c"/>
+<rect x="853.0" y="412" width="5" height="5" fill="#ff8a5c"/>
+<rect x="798.0" y="417" width="15" height="5" fill="#ff8a5c"/>
+<rect x="833.0" y="417" width="10" height="5" fill="#ff8a5c"/>
+<rect x="848.0" y="417" width="10" height="5" fill="#ff8a5c"/>
+<rect x="798.0" y="422" width="5" height="5" fill="#ff8a5c"/>
+<rect x="808.0" y="422" width="5" height="5" fill="#ff8a5c"/>
+<rect x="853.0" y="422" width="5" height="5" fill="#ff8a5c"/>
+<rect x="798.0" y="427" width="5" height="5" fill="#ff8a5c"/>
+<rect x="853.0" y="427" width="5" height="5" fill="#ff8a5c"/>
+<rect x="803.0" y="432" width="50" height="5" fill="#ff8a5c"/>
+<text x="828.0" y="478" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">RetroArch</text>
+<text x="828.0" y="509" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">libretro core,</text>
+<text x="828.0" y="532" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">NativeAOT</text>
+<path d="M1056.0 318 V358" stroke="#f4ead2" stroke-width="6"/>
+<rect x="1041.0" y="348" width="30" height="6" fill="#f4ead2"/>
+<rect x="1047.0" y="354" width="18" height="6" fill="#f4ead2"/>
+<rect x="1053.0" y="360" width="6" height="6" fill="#f4ead2"/>
+<rect x="952.0" y="372" width="208" height="184" fill="#262033"/><rect x="952.0" y="372" width="208" height="8" fill="#d78bff"/>
+<rect x="1046.0" y="402" width="5" height="5" fill="#d78bff"/>
+<rect x="1061.0" y="402" width="5" height="5" fill="#d78bff"/>
+<rect x="1031.0" y="407" width="5" height="5" fill="#d78bff"/>
+<rect x="1046.0" y="407" width="5" height="5" fill="#d78bff"/>
+<rect x="1061.0" y="407" width="5" height="5" fill="#d78bff"/>
+<rect x="1076.0" y="407" width="5" height="5" fill="#d78bff"/>
+<rect x="1031.0" y="412" width="5" height="5" fill="#d78bff"/>
+<rect x="1041.0" y="412" width="10" height="5" fill="#d78bff"/>
+<rect x="1061.0" y="412" width="10" height="5" fill="#d78bff"/>
+<rect x="1076.0" y="412" width="5" height="5" fill="#d78bff"/>
+<rect x="1031.0" y="417" width="20" height="5" fill="#d78bff"/>
+<rect x="1056.0" y="417" width="15" height="5" fill="#d78bff"/>
+<rect x="1076.0" y="417" width="5" height="5" fill="#d78bff"/>
+<rect x="1026.0" y="422" width="60" height="5" fill="#d78bff"/>
+<rect x="1031.0" y="427" width="20" height="5" fill="#d78bff"/>
+<rect x="1056.0" y="427" width="15" height="5" fill="#d78bff"/>
+<rect x="1076.0" y="427" width="5" height="5" fill="#d78bff"/>
+<rect x="1031.0" y="432" width="5" height="5" fill="#d78bff"/>
+<rect x="1041.0" y="432" width="10" height="5" fill="#d78bff"/>
+<rect x="1061.0" y="432" width="10" height="5" fill="#d78bff"/>
+<rect x="1076.0" y="432" width="5" height="5" fill="#d78bff"/>
+<rect x="1046.0" y="437" width="5" height="5" fill="#d78bff"/>
+<rect x="1061.0" y="437" width="5" height="5" fill="#d78bff"/>
+<text x="1056.0" y="478" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">Your tools</text>
+<text x="1056.0" y="509" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">debuggers,</text>
+<text x="1056.0" y="532" font-family="'Segoe UI',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="400" fill="#cfc6dd" text-anchor="middle">sound viewers</text>
+</svg>

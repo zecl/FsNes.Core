@@ -1,0 +1,72 @@
+name: Bench regression
+
+# PR の base と head を同じ runner で A/B/B/A に回し、どれかの ROM で head の区切りの最良が 10% を超えて遅ければ落とす。
+# Tailcalls を外した版は +13〜15%（tools/bench/README.md）。
+# 8 往復と --preheat 10 の根拠: 同じ版どうしを 8 往復で比べて赤になるのは 0.0%。--preheat 2 だと温まりきる前を測り、33.1% が赤になる。
+# 温まるまでの遅れは、この門では見えない（tools/bench/README.md の「門の温め」）。
+# CI_RUNS_ON が無いとき（GitHub のマシン）は、時間は測るだけで落とさない。命令数と確保量の門はどちらでも落とす。
+# 走らせるマシンは、リポジトリの変数 CI_RUNS_ON で選ぶ（ラベルの JSON の配列）。無ければ GitHub のマシン。
+
+on:
+  pull_request:
+    paths:
+      - 'src/FsNes.Core/**'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'src/FsNes.Core.Bench/**'
+      - 'tools/bench/**'
+      - '.github/workflows/bench.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench-regression:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    env:
+      NUGET_PACKAGES: ${{ vars.CI_RUNS_ON && '/opt/nuget-packages' || '/home/runner/.nuget/packages' }}
+      FSNES_TEST_ROMS_CACHE: ${{ vars.CI_RUNS_ON && '/opt/test-roms-cache' || '' }}
+      RUNNER_TOOL_CACHE: /opt/hostedtoolcache
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET (toolcache)
+        if: ${{ vars.CI_RUNS_ON }}
+        run: bash .github/scripts/ci/setup-dotnet-from-toolcache.sh
+
+      - name: Setup .NET
+        if: ${{ !vars.CI_RUNS_ON }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Fetch test ROMs
+        run: dotnet fsi .github/scripts/ci/fetch-test-roms.fsx --suite full
+
+      - name: A/B/B/A (base と head)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          GATE: ${{ vars.CI_RUNS_ON && '--fail-over 10' || '' }}
+        run: dotnet fsi tools/bench/ab.fsx "$BASE" HEAD --rounds 8 --warmup 300 --frames 1500 --preheat 10 $GATE
+
+      # ms の門が揺れで落ちても回す（命令数で、本当に遅くなったのかを見分けるため）。
+      # 命令数は機械の速さに左右されない。cachegrind で NativeAOT の 1 フレームを数え、1% を超えて増えたら落とす。
+      # 確保量は 8 B/f を超えて増えたら落とす。手元の目盛り: 同じ版どうしで命令数の差は 0.00 %、確保量は同じ値。
+      # 末尾呼び出しを外した版で +1.73〜2.54 %（4 本とも 1 % を越える）。スプライトの評価で毎行の配列を作り直す版で確保量が +4266〜20416 B/f
+      - name: Install valgrind and AOT toolchain
+        if: ${{ !cancelled() }}
+        run: sudo apt-get update && sudo apt-get install -y valgrind clang zlib1g-dev
+
+      - name: 命令数と確保量 (base と head)
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: dotnet fsi tools/bench/instr.fsx "$BASE" HEAD --frames 100 --fail-over 1 --alloc-slack 8

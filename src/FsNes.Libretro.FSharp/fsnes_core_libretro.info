@@ -1,0 +1,10 @@
+# RetroArch core info file（info/ ディレクトリに配置する）
+display_name = "Nintendo - NES (FsNes.Core)"
+authors = "zecl"
+supported_extensions = "nes"
+corename = "FsNes.Core"
+manufacturer = "Nintendo"
+systemname = "Nintendo Entertainment System"
+license = "MIT"
+permissions = ""
+display_version = "1.0.0"

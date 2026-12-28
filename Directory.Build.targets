@@ -1,0 +1,18 @@
+<Project>
+  <!-- 配るパッケージの FSharp.Core の下限。書かないと焼いた機械の SDK の版が依存に乗る。Thoth.Json 10.5.2 が 10.1.203 以上を求めるので、それより下げられない -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'true'">
+    <FSharpCoreImplicitPackageVersion>10.1.203</FSharpCoreImplicitPackageVersion>
+  </PropertyGroup>
+
+  <!-- CI で焼くときだけ、PDB と dll の中のパスを /_/ に揃える。試験に効かせると __SOURCE_DIRECTORY__ まで変わるので、配るものだけ -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'true' and '$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- SDK が焼く <TFM>.AssemblyAttributes.fs は名前にカンマが入り、F# のコンパイラが PDB に埋め込めない。カンマの無い名前で焼かせる -->
+  <Target Name="CommaFreeAssemblyAttributesPath" BeforeTargets="GenerateTargetFrameworkMonikerAttribute" Condition="'$(IsPackable)' == 'true'">
+    <PropertyGroup>
+      <TargetFrameworkMonikerAssemblyAttributesPath>$(IntermediateOutputPath)$(TargetFramework).AssemblyAttributes$(DefaultLanguageSourceExtension)</TargetFrameworkMonikerAssemblyAttributesPath>
+    </PropertyGroup>
+  </Target>
+</Project>

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <!-- Core を Fable transpile すると save-state の #if FABLE 経路が Thoth.Json を引く。
+         Thoth は F# 9 の 'T: not null 制約と非互換（Decode.fs code 340）ゆえ、frontend fsproj と
+         同様に nullness を無効化する（この project は Core と突合の道具を JS にする目的専用・native build には無関係）。 -->
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="NodeJs.fs" />
+    <Compile Include="TraceJs.fs" />
+    <Compile Include="TraceFrames.fs" />
+    <Compile Include="SaveStateJs.fs" />
+    <Compile Include="Crc32Parity.fs" />
+    <Compile Include="BenchJs.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(FsNesCoreRoot)src/FsNes.Core/FsNes.Core.fsproj" />
+  </ItemGroup>
+</Project>

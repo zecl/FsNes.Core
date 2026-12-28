@@ -1,0 +1,142 @@
+name: ROM tests (heavy)
+
+# 重い ROM 実行系テスト（FsNes.Core.Tests の Category=Rom）。
+# 組の中身は .github/scripts/ci/run-rom-tests.fsx。1 組が落ちても、残りの組を最後まで回す。
+# main の毎日の回は、別々に緑だった PR が合わさって壊れたときの見張り。
+#
+# 手動フル再走は `gh workflow run rom-tests.yml [--ref <branch>]`。
+# 走らせるマシンは、リポジトリの変数 CI_RUNS_ON で選ぶ（ラベルの JSON の配列）。無ければ GitHub のマシン。
+
+on:
+  pull_request:
+    paths:
+      - 'Directory.Build.props'
+      - 'src/FsNes.Core/**'
+      - 'src/FsNes.Core.Tests/**'
+      - 'src/FsNes.Libretro.FSharp/**'
+      - '.github/scripts/ci/**'
+      - 'tools/common.fsx'
+      - '.github/workflows/rom-tests.yml'
+  schedule:
+    - cron: '0 20 * * *' # 05:00 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一 PR への連続 push で古い heavy run をキャンセル。
+# workflow_dispatch は PR 番号が無いので github.ref（ブランチ）単位。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-rom-tests:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    env:
+      NUGET_PACKAGES: ${{ vars.CI_RUNS_ON && '/opt/nuget-packages' || '/home/runner/.nuget/packages' }}
+      FSNES_TEST_ROMS_CACHE: ${{ vars.CI_RUNS_ON && '/opt/test-roms-cache' || '' }}
+      RUNNER_TOOL_CACHE: /opt/hostedtoolcache
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET (toolcache)
+        if: ${{ vars.CI_RUNS_ON }}
+        run: bash .github/scripts/ci/setup-dotnet-from-toolcache.sh
+
+      - name: Setup .NET
+        if: ${{ !vars.CI_RUNS_ON }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Restore dependencies
+        run: |
+          mkdir -p "$NUGET_PACKAGES"
+          dotnet restore src/FsNes.Core.Tests
+
+      - name: 7z の読み取りの試験
+        run: dotnet fsi .github/scripts/ci/test-seven-zip.fsx
+
+      # ROM の一覧は .github/scripts/ci/test-roms.fs
+      - name: Fetch test ROMs
+        run: dotnet fsi .github/scripts/ci/fetch-test-roms.fsx --suite full
+
+      # 試験は Release で回す。Debug の 3 倍ほど速い
+      - name: Build (試験とその依存のみ)
+        id: build
+        run: dotnet build src/FsNes.Core.Tests -c Release --no-restore
+
+      - name: 前の回の結果を消す
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx start
+
+      - name: ROM の試験（CPU）
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx cpu
+
+      - name: ROM の試験（PPU）
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx ppu
+
+      - name: ROM の試験（APU）
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx apu
+
+      - name: ROM の試験（マッパー）
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx mapper
+
+      - name: ROM の試験（AccuracyCoin）
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx accuracycoin
+
+      - name: ROM の試験（そのほか）
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx other
+
+      - name: 全部の組を回したか
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet fsi .github/scripts/ci/run-rom-tests.fsx finish
+
+  # RetroArch 向けの libretro core（F#）。NativeAOT で .so を作り、exports.txt の retro_* を全部出していることまで見る。
+  # F# コンパイラは UnmanagedCallersOnly を解釈しない（FS0202）ので、属性が IL に残り ILC が拾うことに頼っている。
+  libretro-aot-fsharp:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    env:
+      NUGET_PACKAGES: ${{ vars.CI_RUNS_ON && '/opt/nuget-packages' || '/home/runner/.nuget/packages' }}
+      RUNNER_TOOL_CACHE: /opt/hostedtoolcache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET (toolcache)
+        if: ${{ vars.CI_RUNS_ON }}
+        run: bash .github/scripts/ci/setup-dotnet-from-toolcache.sh
+
+      - name: Setup .NET
+        if: ${{ !vars.CI_RUNS_ON }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Install AOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev binutils
+
+      - name: Restore
+        run: |
+          mkdir -p "$NUGET_PACKAGES"
+          dotnet restore src/FsNes.Libretro.FSharp -r linux-x64 -p:PublishAot=true
+
+      - name: AOT publish (linux-x64)
+        run: dotnet publish src/FsNes.Libretro.FSharp -r linux-x64 -c Release -p:PublishAot=true --no-restore
+
+      - name: Assert exports
+        run: |
+          SO=src/FsNes.Libretro.FSharp/bin/Release/net11.0/linux-x64/publish/fsnes_core_libretro.so
+          test -s "$SO"
+          WANT=$(grep "^retro_" src/FsNes.Libretro.FSharp/exports.txt | sort -u)
+          HAVE=$(nm -D --defined-only "$SO" | awk '{print $3}' | sed 's/@.*//' | grep '^retro_' | sort -u)
+          echo "want=$(echo "$WANT" | wc -l) have=$(echo "$HAVE" | wc -l)"
+          test "$(echo "$WANT" | wc -l)" -eq 25 || { echo "exports.txt が 25 本でない"; exit 1; }
+          MISSING=$(comm -23 <(echo "$WANT") <(echo "$HAVE"))
+          test -z "$MISSING" || { echo "missing exports:"; echo "$MISSING"; exit 1; }

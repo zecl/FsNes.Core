@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>fsnes_core_libretro</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NativeLib>Shared</NativeLib>
+    <!-- .NET 11 の NativeAOT は Unix で頭に lib を付ける。libretro の core は <name>_libretro.so で探される。 -->
+    <UseNativeLibPrefix>false</UseNativeLibPrefix>
+    <!-- FSharp.Core の rollup 警告だけ外す（FsNes.Core を参照すると出る）。自コードの IL2026 / IL3050 は error のまま。 -->
+    <NoWarn>$(NoWarn);IL2104;IL3053</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="LibretroInterop.fs" />
+    <Compile Include="Transforms.fs" />
+    <Compile Include="SaveStateJson.fs" />
+    <Compile Include="SaveStateBridge.fs" />
+    <Compile Include="InputDescriptors.fs" />
+    <Compile Include="LibretroCore.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(FsNesCoreRoot)src/FsNes.Core/FsNes.Core.fsproj" />
+  </ItemGroup>
+
+</Project>

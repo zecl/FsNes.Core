@@ -1,0 +1,38 @@
+# Normalize all text files to LF in the repo; checkout as-is on Windows
+* text=auto eol=lf
+
+# F# / .NET
+*.fs    text eol=lf
+*.fsproj text eol=lf
+*.props  text eol=lf
+*.slnx   text eol=lf
+
+# Config / docs
+*.md   text eol=lf
+*.json text eol=lf
+*.yml  text eol=lf
+*.txt  text eol=lf
+# 畳んだ Translation Cache。CRLF で checkout されると md-translate の import は
+# 読めてしまい、export が LF で書き直して 4577 行が全部差分になる（動くので気づきにくい）
+*.jsonl text eol=lf
+.gitignore text eol=lf
+.gitkeep   text eol=lf
+
+# C# から使えることを確かめる試験と、C# のサンプル。配るライブラリは F# だけなので、言語の割合から外す
+src/FsNes.Core.CSharp.Tests/** linguist-detectable=false
+samples/FsNes.Sample.CSharp/** linguist-detectable=false
+*.cs     text eol=lf
+*.csproj text eol=lf
+
+# Scripts — keep native line endings
+*.sh  text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binaries — no conversion
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.dll binary
+*.exe binary

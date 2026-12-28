@@ -1,0 +1,13 @@
+[Bb]in/
+[Oo]bj/
+.vs/
+.idea/
+*.binlog
+[Tt]est[Rr]esult*/
+TestResult.xml
+.editorconfig
+*.nes
+node_modules/
+samples/test-roms/nestest.log
+samples/test-roms/vbl_nmi_timing/readme.txt
+artifacts/
