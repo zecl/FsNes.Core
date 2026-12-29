@@ -1920,6 +1920,7 @@ module QuietCpu =
                 at < 0
                 || at >= prg.Length - 2
                 || (prg.[at + 2] &&& 0xE0uy <> 0x20uy
+                    && prg.[at + 2] < 0x80uy
                     && (prg.[at + 2] <> 0x40uy || prg.[at + 1] > 0x0Fuy))
                 || prg.[at] < 0x8Cuy
                 || prg.[at] > 0x8Euy
@@ -1936,14 +1937,24 @@ module QuietCpu =
                     elif op = 0x8Euy then cpu.X
                     else cpu.Y
 
-                bus.Lag <- bus.Lag + 3
-                bus.Sync.BusAccessCount <- 3
-                ctx.LastOpcode <- op
-                ctx.Resolution.Address <- address
-                ctx.Resolution.ExtraCycles <- 0
-                cpu.PC <- uint16 (pc + 3)
-                cpu.Cycles <- cpu.Cycles + 4.0
-                Bus.write bus address value |> ignore
-                true
+                if address >= 0x8000us then
+                    if bus.LagLimit - bus.Lag >= MaxCycles && Bus.switchPrgOnly bus address value then
+                        bus.Lag <- bus.Lag + 4
+                        ctx.LastOpcode <- op
+                        cpu.PC <- uint16 (pc + 3)
+                        cpu.Cycles <- cpu.Cycles + 4.0
+                        true
+                    else
+                        false
+                else
+                    bus.Lag <- bus.Lag + 3
+                    bus.Sync.BusAccessCount <- 3
+                    ctx.LastOpcode <- op
+                    ctx.Resolution.Address <- address
+                    ctx.Resolution.ExtraCycles <- 0
+                    cpu.PC <- uint16 (pc + 3)
+                    cpu.Cycles <- cpu.Cycles + 4.0
+                    Bus.write bus address value |> ignore
+                    true
 
 #endif

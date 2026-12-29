@@ -1,5 +1,8 @@
 namespace FsNes.Core.Ppu
 
+#if !FABLE_COMPILER
+open System.Runtime.Intrinsics
+#endif
 open FsNes.Core
 
 module PpuSprites =
@@ -537,6 +540,32 @@ module PpuSprites =
             n
 #endif
 
+#if !FABLE_COMPILER
+    let private anyOf (bits: Vector128<int>) : uint64 =
+        let halves = bits.AsUInt64()
+        let both = halves.ToScalar() ||| halves.GetElement 1
+        (both ||| (both >>> 32)) &&& 0xFFFFFFFFUL
+
+    let areSpritesSame (state: PpuState) (bus: PpuBus) (line: int) : bool =
+        ensureOamIndex state
+        let height = spriteHeight state.Ctrl
+        let top = line - height + 1
+
+        if top < 0 then
+            false
+        else
+            let lo = System.ReadOnlySpan<int>(state.OamIndexLo, top, height)
+            let hi = System.ReadOnlySpan<int>(state.OamIndexHi, top, height)
+            let mutable los = Vector128<int>.Zero
+            let mutable his = Vector128<int>.Zero
+
+            for i in 0..4 .. height - 1 do
+                los <- los ||| Vector128.Create<int>(lo.Slice(i, 4))
+                his <- his ||| Vector128.Create<int>(hi.Slice(i, 4))
+
+            bus.AreSpritesOn(line, anyOf los ||| (anyOf his <<< 32))
+
+#endif
     let private Layers = PpuState.MaskBgEnable ||| PpuState.MaskSprEnable
 
     [<Literal>]

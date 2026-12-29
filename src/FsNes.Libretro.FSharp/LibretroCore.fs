@@ -49,7 +49,7 @@ module LibretroCore =
     let Name = "FsNes.Core"
 
     [<Literal>]
-    let Version = "1.0.0"
+    let Version = "1.0.1"
 
     let private nameStr = Marshal.StringToHGlobalAnsi Name
     let private versionStr = Marshal.StringToHGlobalAnsi Version

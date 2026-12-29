@@ -260,6 +260,8 @@ module Ppu =
         let same =
             if state.Status &&& PpuState.SpriteZeroHit = 0uy && line >= top && line < top + 16 then
                 -1
+            elif bus.AreSpritesMoved line && not (PpuSprites.areSpritesSame state bus line) then
+                -1
             else
                 bus.SameSpriteRow(line, bgBase, v0, fineX, clipped)
 
@@ -274,6 +276,7 @@ module Ppu =
                 PpuBgLine.drawRow state bus line row fineX clipped
 
             PpuSprites.drawLine state bus line
+            bus.KeepPlaces(line, state.SpriteSlots)
             row
 
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]

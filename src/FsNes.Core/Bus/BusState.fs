@@ -66,7 +66,18 @@ type BusState =
                 this.KeepExpansion()
 
     member this.AdvanceExpansion(cycles: int) =
-        if this.ApuDeferredLive then
+        if this.ApuDeferredLive && Mapper.advancesThroughSamples this.CycleMapper then
+            let apu = this.ApuLive
+            let from = Apu.markExpansion apu cycles
+
+            Mapper.advanceThroughSamples
+                this.CycleMapper
+                this.CartridgeLive
+                cycles
+                apu.ExpansionLevels
+                from
+                apu.ExpansionCount
+        elif this.ApuDeferredLive then
             let mutable left = cycles
 
             while left > 0 do

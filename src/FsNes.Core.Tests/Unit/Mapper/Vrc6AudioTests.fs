@@ -183,3 +183,79 @@ let ``Advance: まとめて進めた結果が、1 サイクルずつ回した結
         b.Advance cycles
         Assert.Equal($"#{trial} n={cycles} {a.FullSnapshot()}", $"#{trial} n={cycles} {b.FullSnapshot()}")
         Assert.Equal(a.Level, b.Level)
+
+[<Fact>]
+let ``AdvanceThrough: 印の時刻ごとの音量と進んだあとの状態が、1 サイクルずつ回した結果と同じ`` () =
+    let rnd = System.Random(6262)
+
+    let period () =
+        match rnd.Next 3 with
+        | 0 -> rnd.Next 4
+        | 1 -> rnd.Next 40
+        | _ -> rnd.Next 0x1000
+
+    for trial in 1..1500 do
+        let p1 = period ()
+        let p2 = period ()
+        let sp = period ()
+
+        let full: Vrc6AudioFull =
+            { P1Enabled = rnd.Next 4 <> 0
+              P1Mode = rnd.Next 4 = 0
+              P1Duty = rnd.Next 8
+              P1Volume = rnd.Next 16
+              P1Period = p1
+              P1Timer = rnd.Next(p1 + 4) - 2
+              P1Step = rnd.Next 16
+              P2Enabled = rnd.Next 4 <> 0
+              P2Mode = rnd.Next 4 = 0
+              P2Duty = rnd.Next 8
+              P2Volume = rnd.Next 16
+              P2Period = p2
+              P2Timer = rnd.Next(p2 + 4) - 2
+              P2Step = rnd.Next 16
+              SawEnabled = rnd.Next 4 <> 0
+              SawRate = rnd.Next 64
+              SawPeriod = sp
+              SawTimer = rnd.Next(sp + 4) - 2
+              SawAccum = rnd.Next 256
+              SawStep = rnd.Next 7
+              SawHalf = rnd.Next 2 = 0
+              Halt = rnd.Next 8 = 0
+              FreqShift = [| 0; 0; 4; 8 |].[rnd.Next 4] }
+
+        let cycles =
+            if rnd.Next 2 = 0 then
+                1 + rnd.Next 90
+            else
+                1 + rnd.Next 9000
+
+        let gap = if rnd.Next 3 = 0 then 1 else 41
+        let from = rnd.Next 3
+        let marks = ResizeArray [ for i in 1..from -> -i ]
+        let mutable at = 1 + rnd.Next gap
+
+        while at <= cycles do
+            marks.Add at
+            at <- at + max 1 (gap - rnd.Next 2)
+
+        let upto = marks.Count
+        marks.Add 777
+        let slow = Vrc6Audio()
+        let fast = Vrc6Audio()
+        slow.Restore full
+        fast.Restore full
+        let expected = marks.ToArray()
+        let mutable i = from
+
+        for cycle in 1..cycles do
+            slow.TickCpuCycle()
+
+            if i < upto && marks.[i] = cycle then
+                expected.[i] <- slow.Level * 7
+                i <- i + 1
+
+        let actual = marks.ToArray()
+        fast.AdvanceThrough(cycles, 7, actual, from, upto)
+        Assert.Equal<int[]>(expected, actual)
+        Assert.Equal($"#{trial} n={cycles} {slow.FullSnapshot()}", $"#{trial} n={cycles} {fast.FullSnapshot()}")

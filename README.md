@@ -26,7 +26,7 @@ Play it in your browser: **coming soon** <!-- TODO: swap for the link once the s
 
 ## Why FsNes.Core
 
-- **Blazing fast**: about **60 µs per frame** while playing World 1-1 of *Super Mario Bros.* (NativeAOT, core only, no drawing to a screen). That is about **16,000 frames per second**, or **270 times** the 60 fps a game needs. See [Benchmarks](#benchmarks) for how it was measured.
+- **Blazing fast**: about **45 µs per frame** while playing World 1-1 of *Super Mario Bros.* (.NET 11 JIT, core only, no drawing to a screen). That is about **22,000 frames per second**, or **370 times** the 60 fps a game needs. See [Benchmarks](#benchmarks) for how it was measured.
 - **Accurate**: passes all 156 TASVideos accuracy tests, all 147 AccuracyCoin items and all 40 Holy Mapperel ROMs (see [Accuracy](#accuracy)).
 - **Easy to build on**: hook up video, sound and input, and you have your own NES emulator. See the small [C# sample](samples/FsNes.Sample.CSharp).
 - **Build tools too**: debuggers, a piano keyboard that lights up with the music, and more can be built on the core (see [What you can build](#what-you-can-build)).
@@ -42,15 +42,16 @@ Play it in your browser: **coming soon** <!-- TODO: swap for the link once the s
 
 Core-only benchmark (CPU + PPU + APU, no rendering to screen). Time per frame in microseconds (1,000 µs = 1 ms). At 60 fps, a game has about 16,700 µs per frame.
 
-| ROM | NativeAOT (µs/frame) | JIT (µs/frame) | JavaScript on Node (µs/frame) |
+| ROM | JIT (µs/frame) | NativeAOT (µs/frame) | JavaScript on Node (µs/frame) |
 | --- | --- | --- | --- |
-| *Super Mario Bros.*, playing World 1-1 | **57** | 45 | 1,430 |
-| `nestest.nes` | 8.3 | 6.0 | 1,250 |
-| `instr_test_v5/all_instrs.nes` | 50 | 42 | 1,210 |
-| `mmc3_test/4-scanline_timing.nes` | 1.7 | 1.6 | 1,210 |
-| `apu_mixer/dmc.nes` | 5.9 | 4.7 | 1,140 |
+| *Super Mario Bros.*, playing World 1-1 | **45** | 57 | 1,430 |
+| `nestest.nes` | 6.0 | 8.3 | 1,250 |
+| `instr_test_v5/all_instrs.nes` | 42 | 50 | 1,210 |
+| `mmc3_test/4-scanline_timing.nes` | 1.6 | 1.7 | 1,210 |
+| `apu_mixer/dmc.nes` | 4.7 | 5.9 | 1,140 |
 
-- **How the numbers were picked**: each run times 3,000 frames in chunks of 250 and takes the median chunk. The table shows the median of 10 runs. The "about 60 µs" at the top is the NativeAOT number for *Super Mario Bros.*, rounded because it moved between 57 and 63 µs over three measurements.
+- **How the numbers were picked**: each run times 3,000 frames in chunks of 250 and takes the median chunk. The table shows the median of 10 runs. The “about 45 µs” at the top is the JIT number for *Super Mario Bros.*
+- **JIT and NativeAOT**: the JIT keeps optimizing the busiest code while it runs, so it is faster than NativeAOT in every row of this table. The RetroArch core uses NativeAOT.
 - **What is skipped**: the .NET builds fast-forward loops where the game is only waiting, and don't redraw lines that haven't changed. The screens of the four test ROMs hardly move, so they run much faster than a real game. The JavaScript build does neither.
 - ***Super Mario Bros.***: frames 320 to 3,319, played with recorded button presses. The ROM and the recording are not included, so you can't reproduce this row from this repository.
 - **Measured on**: Ryzen 9 8945HS (8 cores, 16 threads), 32 GB of memory, Windows 11 Pro, .NET SDK 11.0.101, Node.js 24.13.1, at commit `e9e7eda`.

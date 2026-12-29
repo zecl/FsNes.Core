@@ -391,3 +391,36 @@ let ``控えた拡張音源の値は、最初の大きさを超えて溜まっ�
     Apu.advance fast cycles |> ignore
     Assert.Equal<int16[]>(Apu.drainPcm slow |> snd, Apu.drainPcm fast |> snd)
     Assert.Equal(0, fast.ExpansionCount)
+
+[<Fact>]
+let ``拡張音源を控える時刻は、まとめて並べても 1 サイクルずつ数えたのと同じ`` () =
+    let rnd = System.Random(77)
+    let slow = busy ()
+    let fast = busy ()
+    Apu.followExpansion slow
+    Apu.followExpansion fast
+    let first = fast.ExpansionLevels.Length
+
+    for trial in 1..400 do
+        let cycles =
+            if trial = 200 then
+                60_000
+            else
+                1 + rnd.Next(if trial % 2 = 0 then 100 else 3_000)
+
+        let from = slow.ExpansionCount
+
+        for cycle in 1..cycles do
+            let due = Apu.cyclesToExpansion slow <= 1
+            Apu.passExpansion slow 1
+
+            if due then
+                Apu.keepExpansion slow cycle
+
+        Assert.Equal(from, Apu.markExpansion fast cycles)
+        Assert.Equal(slow.ExpansionAcc, fast.ExpansionAcc)
+        Assert.Equal(slow.ExpansionCount, fast.ExpansionCount)
+
+    let count = slow.ExpansionCount
+    Assert.True(count > first * 2, $"控えが {count} 個しか溜まらなかった")
+    Assert.Equal<int[]>(slow.ExpansionLevels.[.. count - 1], fast.ExpansionLevels.[.. count - 1])

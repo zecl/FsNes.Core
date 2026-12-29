@@ -6,8 +6,11 @@ open System.Collections.Generic
 open Xunit
 open FsNes.Core
 open FsNes.Core.Bus
+open FsNes.Core.Cartridge
 open FsNes.Core.Cpu
 open FsNes.Core.Emulator
+open FsNes.Core.Mapper
+open FsNes.Core.Ppu
 open FsNes.Core.Tests.Support.TestBusState
 
 // 公式命令 151 個。オペランドの字もこの中から選ぶので、途中の番地へ飛んでも公式命令として読める。
@@ -131,6 +134,174 @@ let ``でたらめなプログラムをまとめて回しても、1 命令ずつ
 
     Assert.True((missing.Length = 0), sprintf "一度も通っていない命令: %A" missing)
     Assert.True(frames >= 150, $"比べたコマが {frames} しか無い")
+
+let private bankSwitchRom (seed: int) : byte[] =
+    let rng = Random seed
+    let prg = Array.zeroCreate<byte> 0x20000
+    rng.NextBytes prg
+
+    let put (at: int) (code: int list) =
+        code |> List.iteri (fun i b -> prg.[0x1E000 + at - 0xE000 + i] <- byte b)
+
+    let store (low: int) (high: int) = [ 0x8D; low; high ]
+
+    put
+        0xE000
+        ([ 0xA9; 0x90 ]
+         @ store 0x00 0x20
+         @ [ 0xA9; 0x1E ]
+         @ store 0x01 0x20
+         @ [ 0xA9; 0x20 + seed ]
+         @ store 0x00 0xC0
+         @ store 0x01 0xC0
+         @ store 0x01 0xE0
+         @ [ 0xA9; 0x40 ]
+         @ store 0x17 0x40
+         @ [ 0x58; 0x4C; 0x00; 0xE1 ])
+
+    let turn (i: int) =
+        [ 0xE8; 0x8A; 0x29; (if i % 4 = 0 then 0xC7 else 0x46 ||| (i &&& 1)) ]
+        @ store 0x00 0x80
+        @ [ 0x98; 0x69; 0x35; 0xA8 ]
+        @ (if i % 3 = 0 then [ 0x8C; 0x01; 0x80 ] else store 0x01 0x80)
+        @ [ 0xAD; i; 0x80; 0x6D; i; 0xA0; 0x6D; i; 0xC0; 0x9D; 0x00; 0x03 ]
+
+    put 0xE100 (List.collect turn [ 0..11 ] @ [ 0x4C; 0x00; 0xE1 ])
+    put 0xF000 ([ 0x48 ] @ store 0x00 0xE0 @ store 0x01 0xE0 @ [ 0xEE; 0x00; 0x02; 0x68; 0x40 ])
+    put 0xFFFA [ 0x00; 0xF0; 0x00; 0xE0; 0x00; 0xF0 ]
+
+    let header = [| 0x4Euy; 0x45uy; 0x53uy; 0x1Auy; 8uy; 4uy; 0x40uy; 0uy |]
+
+    let chr = Array.zeroCreate<byte> 0x8000
+    rng.NextBytes chr
+    Array.concat [ header; Array.zeroCreate 8; prg; chr ]
+
+[<Fact>]
+let ``バンクを切り替え続けるプログラムをまとめて回しても、1 命令ずつ回したのとコマごとに同じ状態になる`` () =
+    let seen = Array.zeroCreate<int> 256
+
+    for seed in 1..6 do
+        for idleSkip in [ true; false ] do
+            Assert.Equal(6, compareBytes seen $"seed={seed} idleSkip={idleSkip}" (bankSwitchRom seed) idleSkip 6)
+
+    Assert.True(seen.[0x8D] > 10000 && seen.[0x40] > 100)
+
+let private bankSwitchBus (select: byte) =
+    match INes.parse (bankSwitchRom 1) with
+    | Ok cart ->
+        let ppuBus = PpuBus(cart.ChrRom, cart.Header.Mirror)
+        let bus = Bus.create cart (Mapper.create cart).Value (PpuState.create ()) ppuBus
+        Bus.write bus 0x8000us select
+    | Error e -> failwith $"{e}"
+
+[<Theory>]
+[<InlineData(0x8000, 0x06uy, 0x07uy, true)>]
+[<InlineData(0x8000, 0x06uy, 0x46uy, true)>]
+[<InlineData(0x8000, 0x06uy, 0x86uy, false)>]
+[<InlineData(0x8001, 0x06uy, 0x05uy, true)>]
+[<InlineData(0x9FFF, 0x07uy, 0x05uy, true)>]
+[<InlineData(0x8001, 0x05uy, 0x05uy, false)>]
+[<InlineData(0xA000, 0x06uy, 0x01uy, false)>]
+[<InlineData(0xE001, 0x06uy, 0x01uy, false)>]
+let ``画に関係ないバンクの切り替えだけ、画と音を待たせずに済ませる`` (address: int, select: byte, value: byte, quiet: bool) =
+    let bus = bankSwitchBus select
+    let taint = bus.IdleTaint
+    bus.Lag <- 5
+    bus.LagLimit <- 100
+    Assert.Equal(quiet, Bus.switchPrgOnly bus (uint16 address) value)
+    Assert.Equal(5, bus.Lag)
+    Assert.Equal(100, bus.LagLimit)
+
+    if quiet then
+        let slow = Bus.write (bankSwitchBus select) (uint16 address) value
+        Assert.Equal(slow.MapperLive, bus.MapperLive)
+        Assert.Equal(value, bus.DataBus)
+        Assert.NotEqual(taint, bus.IdleTaint)
+
+        for a in 0x8000us .. 0x1000us .. 0xF000us do
+            Assert.Equal(Bus.peek slow a, Bus.peek bus a)
+
+        Assert.Equal<int[]>(Mapper.prgMap bus.MapperLive bus.CartridgeLive, bus.PrgMap)
+
+[<Theory>]
+[<InlineData(7, false)>]
+[<InlineData(8, true)>]
+let ``次の区切りまで 8 サイクル残っているときだけ、バンクの切り替えを待たせずに済ませる`` (room: int, quiet: bool) =
+    let bus = bankSwitchBus 0x06uy
+    let cpu = CpuState.create ()
+    cpu.PC <- 0xE104us
+    cpu.A <- 0x07uy
+    let ctx = CpuStepContext.create cpu bus
+    Bus.readValue bus 0xE104us |> ignore
+    bus.Lag <- 0
+    bus.LagLimit <- room
+    Assert.Equal(quiet, QuietCpu.storeRegister ctx bus)
+    Assert.Equal((if quiet then 0xE107us else 0xE104us), cpu.PC)
+    Assert.Equal((if quiet then 4 else 0), bus.Lag)
+
+let private prgBus (mapper: int) =
+    let bytes = bankSwitchRom 1
+    bytes.[6] <- byte ((mapper &&& 0x0F) <<< 4)
+    bytes.[7] <- byte (mapper &&& 0xF0)
+
+    match INes.parse bytes with
+    | Ok cart ->
+        let ppuBus = PpuBus(cart.ChrRom, cart.Header.Mirror)
+        Bus.create cart (Mapper.create cart).Value (PpuState.create ()) ppuBus
+    | Error e -> failwith $"{e}"
+
+let private picture (bus: BusState) =
+    Mapper.currentMirror bus.MapperLive bus.CartridgeLive,
+    List.ofArray (Mapper.chrBankOffsets bus.MapperLive bus.CartridgeLive),
+    Mapper.chrProtected bus.MapperLive
+
+[<Theory>]
+[<InlineData(1)>]
+[<InlineData(155)>]
+[<InlineData(2)>]
+[<InlineData(94)>]
+[<InlineData(4)>]
+[<InlineData(69)>]
+let ``待たせずに済ませた切り替えは、ふつうに書いたのと同じ状態になり、画の並びを変えない`` (mapper: int) =
+    let rng = Random mapper
+    let quick = prgBus mapper
+    let slow = prgBus mapper
+    let mutable quiet = 0
+
+    let mapper (bus: BusState) = SaveState.mapperToDto bus.MapperLive
+
+    for step in 1..3000 do
+        let address = uint16 (0x8000 + rng.Next 4 * 0x2000 + rng.Next 2)
+
+        let value =
+            if rng.Next 4 = 0 then
+                byte (rng.Next 256)
+            else
+                byte (rng.Next 16)
+
+        let before = picture slow
+        Bus.write slow address value |> ignore
+
+        if Bus.switchPrgOnly quick address value then
+            quiet <- quiet + 1
+            Bus.passCycle quick address
+            Assert.Equal(before, picture slow)
+        else
+            Bus.write quick address value |> ignore
+
+        slow.CatchUpPpu()
+        quick.CatchUpPpu()
+
+        Assert.True((mapper slow = mapper quick), $"{step} 回目 {address:X4} <- {value:X2}")
+
+        if Object.ReferenceEquals(quick.PrgMapMapper, quick.MapperLive) then
+            let ram =
+                Mapper.plainPrgRamAt quick.MapperLive quick.CartridgeLive quick.PpuBus.ChrRamSize
+
+            Assert.Equal(ram, quick.CartRamAt)
+            Assert.Equal<int[]>(Mapper.prgMap quick.MapperLive quick.CartridgeLive, quick.PrgMap)
+
+    Assert.InRange(quiet, 100, 3000)
 
 let private runSteps (seen: int[]) (name: string) (bytes: byte[]) (limit: int) =
     let m =

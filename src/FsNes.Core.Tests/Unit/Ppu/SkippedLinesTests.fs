@@ -697,7 +697,7 @@ let private spriteChanges: (string * int * int list * (NesEmulator -> unit)) lis
       "ほかのスプライトの横の位置", 3, [], (fun e -> put e 9 [ 0xF8; 9; 9; 200 ])
       "描く前に変えて戻した",
       3,
-      rows 60 67,
+      [],
       (fun e ->
           put e 3 [ 59; 5; 1; 41 ]
           (bus e).LookSprites(ppu e)
@@ -778,6 +778,96 @@ let ``OAM の写しで、同じ行のスプライトが入れ替わっても描�
     let skipped = undrawn state bus 1000
     Assert.Equal<int list>(rows 60 67, List.except skipped [ 1..238 ])
 
+let private placeChanges: (string * int list * (NesEmulator -> unit)) list =
+    [ "ほかの番号へ移した",
+      [],
+      (fun e ->
+          put e 3 [ 0xF8 ]
+          put e 40 [ 59; 5; 1; 40 ])
+      "すぐ上の行に足した", [], (fun e -> put e 9 [ 51; 9; 2; 120 ])
+      "同じ行の後ろの番号に足した", rows 60 67, (fun e -> put e 40 [ 59; 9; 2; 120 ])
+      "途中の行から足した", rows 64 67, (fun e -> put e 40 [ 63; 9; 2; 120 ])
+      "消した", rows 60 67, (fun e -> put e 3 [ 0xF8 ]) ]
+
+[<Fact>]
+let ``縦の位置や番号が変わっても、前からスプライトのいた行は、出るスプライトが違うときだけ描き直す`` () =
+    let wrong =
+        [ for name, expected, change in placeChanges do
+              let e = withSprite 3
+              change e
+              let state, bus = atTop e
+              Ppu.finishVisibleLine state bus
+              let drawn = List.except (undrawn state bus 1000) (rows 60 67)
+
+              if drawn <> expected then
+                  $"{name}: %A{expected} のはずが %A{drawn}" ]
+
+    Assert.True(List.isEmpty wrong, String.Join("\n", wrong))
+
+[<Fact>]
+let ``重なったスプライトの番号だけが入れ替わっても描き直す`` () =
+    let e = withSprite 3
+    put e 5 [ 59; 9; 2; 43 ]
+    frame e
+    toVBlank true e
+    put e 3 [ 59; 9; 2; 43 ]
+    put e 5 [ 59; 5; 1; 40 ]
+    let state, bus = atTop e
+    Assert.Equal<int list>(rows 60 67, List.except (undrawn state bus 1000) [ 0..238 ])
+
+[<Fact>]
+let ``9 枚目より後ろのスプライトだけが変わったら描き直さない`` () =
+    let e = withSprite 3
+
+    for i in 10..18 do
+        put e i [ 59; 9; 2; i * 12 ]
+
+    frame e
+    toVBlank true e
+    put e 18 [ 59; 7; 1; 9 ]
+    let state, bus = atTop e
+    state.Status <- state.Status ||| PpuState.SpriteOverflow
+    Assert.Equal<int list>([], List.except (undrawn state bus 1000) [ 0..238 ])
+    toVBlank true e
+    put e 16 [ 59; 7; 1; 9 ]
+    let state, bus = atTop e
+    state.Status <- state.Status ||| PpuState.SpriteOverflow
+    Assert.Equal<int list>(rows 60 67, List.except (undrawn state bus 1000) [ 0..238 ])
+
+[<Fact>]
+let ``同じ行に集めたスプライトの番号を入れ替えながら進めても、毎回ぜんぶ描き直した画と状態に一致する`` () =
+    for seed in 1..20 do
+        let rnd = Random seed
+        let kept, slow = still (), still ()
+        slowOf slow
+        write kept 0x2000 (if seed % 2 = 0 then 0x20 else 0x08)
+        write slow 0x2000 (if seed % 2 = 0 then 0x20 else 0x08)
+
+        let sprites =
+            [| for i in 0..15 -> [ 60 + rnd.Next 12; rnd.Next 256; rnd.Next 256; 30 + rnd.Next 40 ] |]
+
+        for f in 1..30 do
+            match rnd.Next 4 with
+            | 0 -> rnd.Shuffle sprites
+            | 1 ->
+                let i = rnd.Next 15
+                let held = sprites.[i]
+                sprites.[i] <- sprites.[i + 1]
+                sprites.[i + 1] <- held
+            | 2 -> sprites.[rnd.Next 16] <- [ 60 + rnd.Next 12; rnd.Next 256; rnd.Next 256; 30 + rnd.Next 40 ]
+            | _ -> ()
+
+            for e in [ kept; slow ] do
+                sprites |> Array.iteri (fun i s -> put e (i * 3) s)
+
+            forgetAll slow
+            frame kept
+            frame slow
+            toVBlank true kept
+            toVBlank false slow
+            Assert.True((pixels kept = pixels slow), $"{seed} の {f} コマ目の画")
+            Assert.True((stateOf kept = stateOf slow), $"{seed} の {f} コマ目の状態")
+
 [<Fact>]
 let ``背を低くして横にずらしてから戻しても、ずらした画を残さない`` () =
     let e = withSprite 3
@@ -844,6 +934,126 @@ let ``同じ背景の行が 2 回出る画面でも、絵を書き換えたス�
     let skipped, drawn = draw ()
     Assert.Equal<int list>(rows 60 67, changedRows before drawn)
     Assert.Equal<int list>([], changedRows drawn skipped)
+
+let private rewrite (e: NesEmulator) (address: int) (count: int) =
+    let bus = NesMachine.ppuBus e.Machine
+
+    for a in address .. address + count - 1 do
+        bus.Write(uint16 a, bus.Peek(uint16 a) ^^^ 0xFFuy)
+
+[<Fact>]
+let ``背景もスプライトも使わない表の絵を書き換えても、どの行も描き直さない`` () =
+    let e = withSprite 3
+    write e 0x2000 0
+
+    for _ in 1..3 do
+        frame e
+
+    toVBlank true e
+    rewrite e 0x1000 0x1000
+    let state, bus = atTop e
+    Assert.Equal(239, undrawn state bus 1000 |> List.length)
+
+[<Fact>]
+let ``背景の使う絵が、どの 1 KB のどの段で変わっても、丸ごと替わっても描き直す`` () =
+    let changes: (string * (PpuBus -> unit)) list =
+        [ for page in 0..3 do
+              for slice in 0..7 do
+                  yield
+                      $"{page} 番目の 1 KB の {slice} 段目",
+                      (fun bus ->
+                          for a in page * 0x400 + slice .. 8 .. page * 0x400 + 0x3FF do
+                              bus.Write(uint16 a, bus.Peek(uint16 a) ^^^ 0xFFuy))
+
+          yield "読み込み", (fun bus -> bus.LoadChr(bus.SnapshotChr() |> Array.map (fun b -> b ^^^ 0xFFuy)))
+          yield "隠した絵", (fun bus -> bus.ChrProtected <- true) ]
+
+    for shift in [ 0; 0x200 ] do
+        for name, change in changes do
+            let kept, slow = still (), still ()
+
+            for e in [ kept; slow ] do
+                (NesMachine.ppuBus e.Machine).SetChrBanks(Array.init 8 (fun i -> i * 0x400 + shift))
+
+            let draw () =
+                forgetAll slow
+                drawnOnce kept
+                drawnOnce slow
+
+            draw ()
+            let before = Array.copy (pixels slow)
+            change (NesMachine.ppuBus kept.Machine)
+            change (NesMachine.ppuBus slow.Machine)
+            draw ()
+            Assert.False((before = pixels slow), $"{name}、ずれ {shift}: 画が変わっていない")
+            Assert.True((pixels kept = pixels slow), $"{name}、ずれ {shift}: 古い画が残った")
+
+[<Fact>]
+let ``スプライトの使う絵を書き換えたら、大きさと表がどれでも描き直す`` () =
+    for ctrl, tile, address in
+        [ 0x10, 5, 0x0050
+          0x08, 5, 0x1050
+          0x20, 4, 0x0040
+          0x20, 5, 0x1040
+          0x38, 4, 0x0050
+          0x28, 5, 0x1050 ] do
+        let e = withSprite 3
+        write e 0x2000 ctrl
+        put e 3 [ 59; tile; 1; 40 ]
+
+        for _ in 1..3 do
+            frame e
+
+        toVBlank true e
+        rewrite e address 16
+        let state, bus = atTop e
+        let drawn = List.except (undrawn state bus 1000) [ 0..238 ]
+
+        let top =
+            if ctrl &&& 0x20 <> 0 && address &&& 0x10 <> 0 then
+                68
+            else
+                60
+
+        Assert.Empty(Set.difference (Set(rows top (top + 7))) (Set drawn))
+
+let private withBank (ctrl: int) (tile: int) (slot: int) : PpuState * PpuBus =
+    let e = withSprite 3
+    write e 0x2000 ctrl
+    put e 3 [ 59; tile; 1; 40 ]
+
+    for _ in 1..3 do
+        frame e
+
+    toVBlank true e
+    let state, bus = atTop e
+    let banks = bus.SnapshotChrBanks()
+    banks.[slot] <- (banks.[slot] + 0x800) % 0x2000
+    bus.SetChrBanks banks
+    state, bus
+
+[<Theory>]
+[<InlineData(0x00, 4)>]
+[<InlineData(0x00, 7)>]
+[<InlineData(0x18, 0)>]
+[<InlineData(0x18, 3)>]
+let ``スプライトも背景も使わない表のバンクが替わっても、どの行も描き直さない`` (ctrl: int, slot: int) =
+    let state, bus = withBank ctrl 5 slot
+    Assert.Equal(239, undrawn state bus 1000 |> List.length)
+
+[<Fact>]
+let ``スプライトの使う表のバンクが替わったら、大きさと表がどれでも描き直す`` () =
+    for ctrl, tile, slot in
+        [ for quarter in 0..3 do
+              yield 0x10, quarter * 64 + 5, quarter
+              yield 0x08, quarter * 64 + 5, 4 + quarter
+              yield 0x20, quarter * 64 + 4, quarter
+              yield 0x20, quarter * 64 + 5, 4 + quarter
+              yield 0x38, quarter * 64 + 4, quarter
+              yield 0x28, quarter * 64 + 5, 4 + quarter ] do
+        let state, bus = withBank ctrl tile slot
+        let drawn = List.except (undrawn state bus 1000) [ 0..238 ]
+        Assert.Empty(Set.difference (Set(rows 60 67)) (Set drawn))
 
 [<Fact>]
 let ``スプライトを動かしながら進めても、毎回ぜんぶ描き直した画と状態に一致する`` () =

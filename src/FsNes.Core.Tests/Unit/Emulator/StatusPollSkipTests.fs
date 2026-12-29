@@ -246,6 +246,51 @@ let ``0 番スプライトの絵が下の行にしか無いとき、上の行の
     let top, bottom = steps 0, steps 7
     Assert.True(bottom - top < 60.0, $"絵が 0 行目だと {top} 命令、7 行目だと {bottom} 命令")
 
+// 当たりの旗は VBlank のあいだ残り、プリレンダー行の頭で消える
+[<Fact>]
+let ``VBlank のあいだも、当たりの旗が消えるのを待つループを早送りする`` () =
+    for loop, oamAddr in List.allPairs [ LdaAndHit; BitHit ] [ 0uy; 4uy ] do
+        let m = (load (rom loop 0x100 100uy 100uy)).Machine
+
+        for _ in 1..10 do
+            stepFrame m
+
+        let ppu = NesMachine.ppu m
+
+        while ppu.Scanline <> 241 do
+            NesMachine.stepInPlace m |> ignore
+
+        ppu.OamAddr <- oamAddr
+
+        while not (ppu.Scanline = 242 && int (NesMachine.cpu m).PC = 0x8100) do
+            NesMachine.stepInPlace m |> ignore
+
+        Assert.Equal(0x40uy, ppu.Status &&& 0xC0uy)
+        let before = (NesMachine.cpu m).Cycles
+        NesMachine.idleCheckWatching m (IdleWatch()) System.UInt64.MaxValue 0 |> ignore
+        let skipped = (NesMachine.cpu m).Cycles - before
+        // 242 行目から 261 行目の頭まで、約 2100 サイクル
+        Assert.True(skipped >= 1900.0 && skipped <= 2160.0, $"{loop} OamAddr={oamAddr}: {skipped} サイクル飛ばした")
+
+// 1 回目の読みが VBlank の旗を消すので、そこは飛ばさずに読ませる
+[<Fact>]
+let ``VBlank の旗がまだ立っているなら、当たりの旗を待つループを早送りしない`` () =
+    for loop in [ LdaAndHit; BitHit ] do
+        let m = (load (rom loop 0x100 100uy 100uy)).Machine
+
+        for _ in 1..10 do
+            stepFrame m
+
+        let ppu = NesMachine.ppu m
+
+        while not (ppu.Scanline = 242 && int (NesMachine.cpu m).PC = 0x8100) do
+            NesMachine.stepInPlace m |> ignore
+
+        ppu.Status <- ppu.Status ||| 0x80uy
+        let before = (NesMachine.cpu m).Cycles
+        NesMachine.idleCheckWatching m (IdleWatch()) System.UInt64.MaxValue 0 |> ignore
+        Assert.Equal(before, (NesMachine.cpu m).Cycles)
+
 [<Fact>]
 let ``もう抜けられる旗が立っているなら、ループの頭に来ても早送りしない`` () =
     let skipped (hit: bool) : float =

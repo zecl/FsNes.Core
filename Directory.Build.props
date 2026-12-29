@@ -11,7 +11,7 @@
   <!-- NuGet に出すときの共通の設定。既定は配らない。配る fsproj だけが IsPackable を true にする。URL は Actions で焼くとき、その repo（公開用のスナップショット）を指す -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Authors>zecl</Authors>
     <Copyright>Copyright (c) 2026 zecl</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

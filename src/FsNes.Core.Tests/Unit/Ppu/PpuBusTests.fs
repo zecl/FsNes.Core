@@ -492,3 +492,105 @@ let ``見えていないマスを書き換えても、同じ行と数える`` ()
     Assert.Equal(at, bus.SameRow(0, 0, 0us, 0, false))
     bus.Write(0x2400us, bus.Read 0x2400us + 1uy)
     Assert.Equal(-1, bus.SameRow(0, 0, 0us, 0, false))
+
+let private moveBank (bus: PpuBus) (slot: int) (bank: int) =
+    let banks = bus.SnapshotChrBanks()
+    banks.[slot] <- bank * 0x400
+    bus.SetChrBanks banks
+
+[<Fact>]
+let ``行が使っていない絵のバンクが替わっても控えを使い、使っているバンクなら読み直す`` () =
+    for used in 0..3 do
+        for moved in 0..3 do
+            let bus = randomBus (System.Random 6) true
+            bus.SetMirror Vertical
+
+            for a in 0x2000..0x2FFF do
+                bus.Write(uint16 a, byte (used * 64 + a % 64))
+
+            let colorBit, pal = Array.zeroCreate<byte> 264, Array.zeroCreate<byte> 264
+            let frame = Array.zeroCreate<uint32> 61440
+            let at = bus.FetchBgRow(0, 0us, spread8, colorBit, pal)
+            bus.KeepsLine(0, frame, at, 0, false) |> ignore
+            moveBank bus moved 20
+
+            for _ in 1..2 do
+                Assert.Equal((if moved = used then -1 else at), bus.SameRow(0, 0, 0us, 0, false))
+
+            moveBank bus used 21
+            Assert.Equal(-1, bus.SameRow(0, 0, 0us, 0, false))
+
+[<Theory>]
+[<InlineData(true, 1)>]
+[<InlineData(true, 2)>]
+[<InlineData(false, 3)>]
+[<InlineData(false, 4)>]
+let ``使う絵のバンクが偏った画面でも、控えた行は 1 タイルずつ読んだ行と同じ`` (chrRom: bool) (seed: int) =
+    let rnd = System.Random seed
+    let bus = randomBus rnd chrRom
+    let count = if chrRom then 32 else 8
+
+    let put (a: int) =
+        let slot = if rnd.Next 200 = 0 then rnd.Next 4 else (a >>> 6) &&& 1
+        bus.Write(uint16 a, byte (slot * 64 + rnd.Next 64))
+
+    for table in 0..3 do
+        for i in 0..0x3BF do
+            put (0x2000 + table * 0x400 + i)
+
+    let colorBit, pal = Array.zeroCreate<byte> 264, Array.zeroCreate<byte> 264
+    let bits, pals = Array.zeroCreate<byte> 264, Array.zeroCreate<byte> 264
+    let frame = Array.zeroCreate<uint32> 61440
+    let mutable kept = 0
+    let mutable v = 0
+
+    for _ in 1..40000 do
+        let mutable moved = false
+
+        match rnd.Next 12 with
+        | n when n < 5 ->
+            moveBank bus (rnd.Next 8) (rnd.Next count)
+            moved <- true
+        | n when n < 8 -> put (0x2000 + rnd.Next 4 * 0x400 + rnd.Next 0x80)
+        | 8 when not chrRom -> bus.Write(uint16 (rnd.Next 0x2000), byte (rnd.Next 256))
+        | 9 when rnd.Next 8 = 0 -> bus.SetMirror([| Horizontal; Vertical |].[rnd.Next 2])
+        | _ -> ()
+
+        if rnd.Next 3 = 0 then
+            v <- rnd.Next 0x80 ||| (rnd.Next 2 <<< 10) ||| (rnd.Next 2 <<< 12)
+
+        let bgBase = if rnd.Next 16 = 0 then 0x1000 else 0
+        readTiles bus bgBase v 0 32 bits pals |> ignore
+        let expected = Array.init 256 (fun x -> bits.[x + 7] ||| (pals.[x + 7] <<< 2))
+        let line = (v >>> 5) &&& 3 ||| ((v >>> 12) <<< 2)
+
+        if bus.SameRow(line, bgBase, uint16 v, 7, false) >= 0 && moved then
+            kept <- kept + 1
+
+        let at = bus.FetchBgRow(bgBase, uint16 v, spread8, colorBit, pal)
+        Assert.Equal<byte[]>(expected, bus.BgRowPixels(at, 7).ToArray())
+        bus.KeepsLine(line, frame, at, 7, false) |> ignore
+
+    Assert.True(kept > 1000, $"{kept}")
+
+[<Fact>]
+let ``バンクが元に戻ったあとでタイルが書き換わったら、使うバンクを調べ直す`` () =
+    let bus = randomBus (System.Random 6) true
+    bus.SetMirror Vertical
+
+    for a in 0x2000..0x2FFF do
+        bus.Write(uint16 a, byte (a % 64))
+
+    let colorBit, pal = Array.zeroCreate<byte> 264, Array.zeroCreate<byte> 264
+    let frame = Array.zeroCreate<uint32> 61440
+    let home = bus.SnapshotChrBanks().[1] / 0x400
+    let at = bus.FetchBgRow(0, 0us, spread8, colorBit, pal)
+    bus.KeepsLine(0, frame, at, 0, false) |> ignore
+    moveBank bus 1 20
+    Assert.Equal(at, bus.SameRow(0, 0, 0us, 0, false))
+    moveBank bus 1 home
+    bus.Write(0x2000us, 70uy)
+    let again = bus.FetchBgRow(0, 0us, spread8, colorBit, pal)
+    bus.KeepsLine(0, frame, again, 0, false) |> ignore
+    moveBank bus 1 21
+    Assert.Equal(-1, bus.SameRow(0, 0, 0us, 0, false))
