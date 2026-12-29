@@ -766,6 +766,37 @@ module Apu =
         state.ExpansionCount <- state.ExpansionCount + 1
         state.ExpansionAcc <- state.ExpansionAcc - ApuClockHz
 
+    let markExpansion (state: ApuState) (cycles: int) : int =
+        let from = state.ExpansionCount
+        let most = from + cycles / ShortSample + 1
+
+        if most > state.ExpansionLevels.Length then
+            let grown = Array.zeroCreate (max most (state.ExpansionLevels.Length * 2))
+            Array.blit state.ExpansionLevels 0 grown 0 from
+            state.ExpansionLevels <- grown
+
+        let marks = state.ExpansionLevels
+        let mutable at = cyclesToExpansion state
+        let mutable count = from
+
+        if at <= cycles then
+            let mutable acc = state.ExpansionAcc + OutHz * at - ApuClockHz
+
+            while at <= cycles do
+                marks.[count] <- at
+                count <- count + 1
+
+                if acc >= ShortStep then
+                    at <- at + ShortSample
+                    acc <- acc - ShortStep
+                else
+                    at <- at + ShortSample + 1
+                    acc <- acc + LongStep
+
+        state.ExpansionCount <- count
+        state.ExpansionAcc <- state.ExpansionAcc + OutHz * cycles - ApuClockHz * (count - from)
+        from
+
     let quietCycles (state: ApuState) : int =
         let fc = state.FrameCounter
         let dmc = state.Dmc

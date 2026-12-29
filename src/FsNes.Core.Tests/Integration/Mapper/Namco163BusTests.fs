@@ -216,3 +216,36 @@ let ``SaveState(Namco163): applyDto が NT source を再 push（save-anywhere �
     match SaveState.applyDto m2 dto with
     | Ok m3 -> (NesMachine.ppuBus m3).Read(0x2000us) |> should equal cart.ChrRom.[5 * 0x400]
     | Error e -> failwithf "applyDto failed: %s" e
+
+[<Fact>]
+let ``まとめて進めたときの音量は、カセットの種類ごとの大きさになる`` () =
+    let peak (submapper: int option) =
+        let cart = mkN163Cart ()
+
+        let cart =
+            { cart with
+                Header =
+                    { cart.Header with
+                        Submapper = submapper } }
+
+        let make () =
+            let audio = Namco163Audio()
+            let ram = Array.zeroCreate<byte> 128
+            ram.[0x7F] <- 0x0Fuy
+
+            audio.Restore
+                { audio.FullSnapshot() with
+                    SoundRam = ram }
+
+            Namco163(Namco163.initial, Namco163Irq(), audio)
+
+        let one, many = make (), make ()
+        Mapper.advanceExpansionAudio one 20
+        let marks = [| 20 |]
+        Mapper.advanceThroughSamples many cart 20 marks 0 1
+        marks.[0] |> should equal (Mapper.expansionLevel one cart)
+        marks.[0]
+
+    [ None; Some 1; Some 2; Some 3; Some 4; Some 5 ]
+    |> List.map peak
+    |> should equal (List.map (fun v -> -120 * v) [ 575; 0; 0; 264; 444; 575 ])

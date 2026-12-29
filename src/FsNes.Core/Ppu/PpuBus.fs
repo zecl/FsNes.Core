@@ -75,10 +75,55 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
     let mutable activeChrMask = maskOf chr
 
     let mutable chrChanges = 0L
+    let mutable chrSwaps = 0L
+
+    let chrPages =
+        if chr.Length &&& 0x3FF = 0 then
+            Array.zeroCreate<int64> (chr.Length >>> 10)
+        else
+            Array.empty
+
+    let chrSlices = Array.zeroCreate<int64> (chrPages.Length * 8)
+
+    let sliceChanges (first: int) (slice: int) : int64 =
+        let mutable sum = chrSwaps
+        let mutable whole = chrPages.Length > 0
+
+        for slot in first .. first + 3 do
+            let bank = chrBanks.[slot]
+
+            if whole && bank >= 0 && bank &&& 0x3FF = 0 then
+                sum <- sum + chrSlices.[(bank >>> 10) % chrPages.Length * 8 + slice]
+            else
+                whole <- false
+
+        if whole then sum else -1L - chrChanges
+
+    let changesIn (first: int) (count: int) : int64 =
+        let mutable sum = chrSwaps
+        let mutable whole = chrPages.Length > 0
+
+        for slot in first .. first + count - 1 do
+            let bank = chrBanks.[slot]
+
+            if whole && bank >= 0 && bank &&& 0x3FF = 0 then
+                sum <- sum + chrPages.[(bank >>> 10) % chrPages.Length]
+            else
+                whole <- false
+
+        if whole then sum else -1L - chrChanges
+
+    let swapChr () =
+        chrChanges <- chrChanges + 1L
+        chrSwaps <- chrSwaps + 1L
+
     let rowTables = Array.create 256 -1
     let rowChanges = Array.zeroCreate<int64> 256
+    let rowPages = Array.zeroCreate<int64> 256
     let rowStale = Array.create 256 System.UInt64.MaxValue
     let rowBanks = Array.zeroCreate<int> (256 * 4)
+    let rowSlots = Array.zeroCreate<int> 256
+    let rowSlotsAt = Array.create 256 -1
     let rowTiles = Array.zeroCreate<uint64> (256 * 96 + 33)
     let rowNext = Array.zeroCreate<uint16> 257
     let rowSeen = Array.create 256 -1L
@@ -100,12 +145,15 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
     let underSprites = Array.zeroCreate<int64> 240
     let spritesDrawn = Array.zeroCreate<int64> 240
     let spritesMoved = Array.zeroCreate<int64> 272
+    let spritesOn = Array.zeroCreate<uint32> (240 * 8)
+    let spriteCounts = Array.zeroCreate<int> 240
     let mutable spriteStamp = 1L
     let mutable lookStamp = 1L
     let mutable lookedOam: byte[] = Unchecked.defaultof<byte[]>
     let lastOam = Array.zeroCreate<byte> 256
     let mutable lookCtrl = -1
     let mutable lookChanges = 0L
+    let mutable lookPages = 0L
     let lookBanks = Array.zeroCreate<int> 8
 
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)>]
@@ -222,6 +270,12 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         if chr.[i] <> value then
             chr.[i] <- value
             chrChanges <- chrChanges + 1L
+
+            if chrPages.Length > 0 then
+                let page = i >>> 10
+                let slice = page * 8 + (i &&& 7)
+                chrPages.[page] <- chrPages.[page] + 1L
+                chrSlices.[slice] <- chrSlices.[slice] + 1L
 #endif
 
     new(chrData: byte[], mirror: NametableMirror) = PpuBus(chrData, mirror, 8192, 0)
@@ -293,12 +347,49 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
 
         lookedOam <- oam
 
-    member private _.KeepLook(ctrl: int) : unit =
+    member private _.SpritePages(ctrl: int) : int64 =
+        if ctrl &&& (int PpuState.CtrlSpriteSize <<< 8) <> 0 then
+            changesIn 0 8
+        elif ctrl &&& (int PpuState.CtrlSpritePattern <<< 8) <> 0 then
+            changesIn 4 4
+        else
+            changesIn 0 4
+
+    member private this.SpritesRewritten(ctrl: int) : bool =
+        if this.SpritePages ctrl = lookPages then
+            lookChanges <- chrChanges
+            false
+        else
+            true
+
+    member private this.KeepLook(ctrl: int) : unit =
         spriteStamp <- spriteStamp + 1L
         lookStamp <- spriteStamp
         lookCtrl <- ctrl
         lookChanges <- chrChanges
+        lookPages <- this.SpritePages ctrl
         System.Array.Copy(chrBanks, lookBanks, 8)
+
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    member private _.SpriteBanksMoved(ctrl: int) : bool =
+        let tall = ctrl &&& (int PpuState.CtrlSpriteSize <<< 8) <> 0
+
+        let first =
+            if ctrl &&& (int PpuState.CtrlSpritePattern <<< 8) <> 0 then
+                4
+            else
+                0
+
+        if
+            tall
+            || not (
+                Vector128.EqualsAll(Vector128.Create<int>(chrBanks, first), Vector128.Create<int>(lookBanks, first))
+            )
+        then
+            true
+        else
+            System.Array.Copy(chrBanks, lookBanks, 8)
+            false
 
     member internal this.LookSprites(state: PpuState) : unit =
         if not state.OamSeen || not (obj.ReferenceEquals(lookedOam, state.Oam)) then
@@ -312,13 +403,52 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
 
         if
             ctrl <> lookCtrl
-            || lookChanges <> chrChanges
             || not (
                 Vector128.EqualsAll(Vector128.Create<int>(chrBanks, 0), Vector128.Create<int>(lookBanks, 0))
                 && Vector128.EqualsAll(Vector128.Create<int>(chrBanks, 4), Vector128.Create<int>(lookBanks, 4))
-            )
+               )
+               && this.SpriteBanksMoved ctrl
+            || lookChanges <> chrChanges && this.SpritesRewritten ctrl
         then
             this.KeepLook ctrl
+
+    member internal _.AreSpritesMoved(line: int) : bool =
+        let stamp = spritesDrawn.[line]
+        stamp >= lookStamp && stamp < spritesMoved.[line]
+
+    member internal _.AreSpritesOn(line: int, sprites: uint64) : bool =
+        let now =
+            MemoryMarshal.Cast<byte, uint32>(System.ReadOnlySpan<byte>(lastOam, 0, 256))
+
+        let kept = System.ReadOnlySpan<uint32>(spritesOn, line * 8, 8)
+        let mutable left = sprites
+        let mutable count = 0
+
+        while left <> 0UL
+              && count < kept.Length
+              && kept.[count] = now.[System.Numerics.BitOperations.TrailingZeroCount left] do
+            left <- left &&& (left - 1UL)
+            count <- count + 1
+
+        if (left = 0UL || count = kept.Length) && spriteCounts.[line] = count then
+            spritesDrawn.[line] <- spriteStamp
+            true
+        else
+            false
+
+    member internal _.KeepPlaces(line: int, slots: SlotV[]) : unit =
+        let count = ~~~spriteCounts.[line]
+
+        if count >= 0 then
+            let now =
+                MemoryMarshal.Cast<byte, uint32>(System.ReadOnlySpan<byte>(lastOam, 0, 256))
+
+            let kept = System.Span<uint32>(spritesOn, line * 8, count)
+
+            for place in 0 .. kept.Length - 1 do
+                kept.[place] <- now.[slots.[place].OamIdx]
+
+            spriteCounts.[line] <- count
 
     member internal this.KeepSprites(state: PpuState, line: int, count: int) : unit =
         if skipPixels then
@@ -326,6 +456,7 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         else
             this.LookSprites state
             spritesDrawn.[line] <- spriteStamp
+            spriteCounts.[line] <- ~~~count
 
             if count > 0 then
                 underSprites.[line] <- drawn.[line]
@@ -387,7 +518,7 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         and set (v: bool) =
 #if !FABLE_COMPILER
             if v = System.Object.ReferenceEquals(activeChr, chr) then
-                chrChanges <- chrChanges + 1L
+                swapChr ()
 #endif
             if v then
                 if protectPattern.Length = 0 then
@@ -463,7 +594,7 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         if writableFrom < chr.Length then
             Array.blit src 0 chr writableFrom (min src.Length (chr.Length - writableFrom))
 #if !FABLE_COMPILER
-            chrChanges <- chrChanges + 1L
+            swapChr ()
 #endif
 
     member _.SnapshotChrBanks() : int[] = Array.copy chrBanks
@@ -911,11 +1042,46 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
 
     member private this.IsRowFrom(row: int, bgBase: int, v0: uint16) : bool =
         rowTables.[row] = this.TablesOf v0
-        && rowChanges.[row] = chrChanges
         && Vector128.EqualsAll(
             Vector128.Create<int>(System.ReadOnlySpan<int>(chrBanks, bgBase >>> 10, 4)),
             Vector128.Create<int>(System.ReadOnlySpan<int>(rowBanks, row * 4, 4))
         )
+        && (rowChanges.[row] = chrChanges
+            || rowPages.[row] = sliceChanges (bgBase >>> 10) (row &&& 7))
+
+    member private this.SlotsShown(row: int, v0: uint16) : int =
+        if rowSlotsAt.[row] <> int v0 then
+            let gen = uint64 (uint32 memory.NtGen) <<< 32
+            let mutable v = int v0
+            let mutable slots = 0
+
+            for _ in 0..32 do
+                let e = memory.BgTileCache.[v &&& 0xFFF] ^^^ gen
+                let tile = if e >>> 32 = 0UL then int e else this.ReadBgTile v
+                slots <- slots ||| (1 <<< ((tile >>> 10) &&& 3))
+
+                v <-
+                    if v &&& 0x1F = 0x1F then
+                        (v &&& ~~~0x1F) ^^^ 0x400
+                    else
+                        v + 1
+
+            rowSlots.[row] <- slots
+            rowSlotsAt.[row] <- int v0
+
+        rowSlots.[row]
+
+    member private this.OnlyUnusedBanksMoved(row: int, bgBase: int, v0: uint16) : bool =
+        rowTables.[row] = this.TablesOf v0
+        && rowChanges.[row] = chrChanges
+        && (let same =
+                Vector128.Equals(
+                    Vector128.Create<int>(System.ReadOnlySpan<int>(chrBanks, bgBase >>> 10, 4)),
+                    Vector128.Create<int>(System.ReadOnlySpan<int>(rowBanks, row * 4, 4))
+                )
+
+            int (Vector128.ExtractMostSignificantBits same)
+            ||| ~~~(this.SlotsShown(row, v0)) = -1)
 
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
     member private this.IsRowStillSame(row: int, bgBase: int, v0: uint16) : bool =
@@ -926,7 +1092,7 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
 
         if
             rowStale.[row] &&& shownFrom (columnOf v0) = 0UL
-            && this.IsRowFrom(row, bgBase, v0)
+            && (this.IsRowFrom(row, bgBase, v0) || this.OnlyUnusedBanksMoved(row, bgBase, v0))
         then
             this.SeeRow(row, v0)
             true
@@ -949,9 +1115,11 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         if not (this.IsRowFrom(row, bgBase, v0)) then
             rowTables.[row] <- this.TablesOf v0
             rowChanges.[row] <- chrChanges
+            rowPages.[row] <- sliceChanges (bgBase >>> 10) (row &&& 7)
             System.ReadOnlySpan<int>(chrBanks, bgBase >>> 10, 4).CopyTo(System.Span<int>(rowBanks, row * 4, 4))
             rowStale.[row] <- System.UInt64.MaxValue
 
+        rowSlotsAt.[row] <- -1
         let first = columnOf v0
         let shown = shownFrom first
         let mutable stale = rowStale.[row] &&& shown

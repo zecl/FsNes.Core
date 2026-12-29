@@ -67,6 +67,12 @@ type MapperState =
     | Action53 of Mapper28.State
     | Nsf of MapperNsf.State
 
+type PrgWrite =
+    | Other = 0
+    | Same = 1
+    | Keeps = 2
+    | Moves = 3
+
 module Mapper =
 
     let create (cart: Cartridge) : MapperState option =
@@ -737,14 +743,32 @@ module Mapper =
         | Vrc7(_, _, _, audio) ->
             for _ in 1..cycles do
                 audio.TickCpuCycle()
-        | Namco163(_, _, audio) ->
-            for _ in 1..cycles do
-                audio.TickCpuCycle()
+        | Namco163(_, _, audio) -> audio.Advance cycles
         | Sunsoft(_, _, audio) -> audio.Advance cycles
         | Mmc5(_, rt, _) -> rt.Audio.Advance cycles
         | Nsf s ->
             for _ in 1..cycles do
                 MapperNsf.tickAudio s
+        | _ -> ()
+
+    let advancesThroughSamples (state: MapperState) : bool =
+        match state with
+        | Vrc6 _
+        | Namco163 _ -> true
+        | _ -> false
+
+    let advanceThroughSamples
+        (state: MapperState)
+        (cart: Cartridge)
+        (cycles: int)
+        (marks: int[])
+        (from: int)
+        (upto: int)
+        : unit =
+        match state with
+        | Vrc6(_, _, _, audio) -> audio.AdvanceThrough(cycles, ExpansionVolume.Vrc6, marks, from, upto)
+        | Namco163(_, _, audio) ->
+            audio.AdvanceThrough(cycles, ExpansionVolume.namco163 cart.Header.Submapper, marks, from, upto)
         | _ -> ()
 
     let mmc5IrqPending (state: MapperState) : bool =
@@ -1182,6 +1206,52 @@ module Mapper =
     let plainPrgRamFrom (ramAt: int) : int = if ramAt >= 0 then 0x6000 else 0x10000
 
 #endif
+    let prgWriteKind (state: MapperState) (address: uint16) (value: byte) : PrgWrite =
+        match state with
+        | Mmc3 s when address < 0xA000us ->
+            if address &&& 1us = 0us then
+                let changed = s.BankSelect ^^^ value
+
+                if changed = 0uy then PrgWrite.Same
+                elif changed &&& 0x80uy <> 0uy then PrgWrite.Other
+                elif changed &&& 0x40uy <> 0uy then PrgWrite.Moves
+                else PrgWrite.Keeps
+            else
+                let slot = int (s.BankSelect &&& 0x07uy)
+
+                if slot < 6 then PrgWrite.Other
+                elif s.Banks.[slot] = value then PrgWrite.Same
+                else PrgWrite.Moves
+        | Sunsoft(s, _, _) when address < 0xC000us ->
+            if address < 0xA000us then
+                if s.Command = (int value &&& 0x0F) then
+                    PrgWrite.Same
+                else
+                    PrgWrite.Keeps
+            elif s.Command >= 9 && s.Command <= 11 then
+                if s.Prg.[s.Command - 9] = (value &&& 0x3Fuy) then
+                    PrgWrite.Same
+                else
+                    PrgWrite.Moves
+            else
+                PrgWrite.Other
+        | Mmc1 s
+        | Mmc1a s ->
+            if value &&& 0x80uy <> 0uy then
+                if s.Control &&& 0x0Cuy = 0x0Cuy then
+                    PrgWrite.Keeps
+                else
+                    PrgWrite.Other
+            elif s.ShiftCount < 4 then
+                PrgWrite.Keeps
+            elif address >= 0xE000us then
+                PrgWrite.Moves
+            else
+                PrgWrite.Other
+        | Uxrom _
+        | Un1rom _ -> PrgWrite.Moves
+        | _ -> PrgWrite.Other
+
     let applyFme7IrqWrite (state: MapperState) (addr: uint16) (value: byte) : unit =
         match state with
         | Sunsoft(s, irq, _) when (int addr &&& 0xE000) = 0xA000 ->

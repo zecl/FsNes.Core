@@ -68,6 +68,34 @@ type Vrc6Audio() =
             let rest = clocks - first
             struct (1 + rest / (period + 1), period - rest % (period + 1))
 
+    let stepSaw (k: int) : unit =
+        if sawStep < 0 || sawStep > 6 then
+            for _ in 1..k do
+                if sawStep = 6 then
+                    sawAccum <- 0
+                    sawStep <- 0
+                else
+                    sawAccum <- (sawAccum + sawRate) &&& 0xFF
+                    sawStep <- sawStep + 1
+        elif sawStep + k <= 6 then
+            sawAccum <- (sawAccum + sawRate * k) &&& 0xFF
+            sawStep <- sawStep + k
+        else
+            let q = (k - (6 - sawStep) - 1) % 7
+            sawAccum <- (sawRate * q) &&& 0xFF
+            sawStep <- q
+
+    let levelNow () : int =
+        let p1 = pulseOut p1Enabled p1Mode p1Duty p1Volume p1Step
+        let p2 = pulseOut p2Enabled p2Mode p2Duty p2Volume p2Step
+        let saw = if sawEnabled then (sawAccum >>> 3) &&& 0x1F else 0
+        p1 + p2 + saw
+
+    let reloadsBy (at: int) (step: int) (cycle: int) : int =
+        if cycle < at then 0
+        elif cycle - at < step then 1
+        else 1 + (cycle - at) / step
+
     member _.Write(group: int, regIndex: int, value: byte) =
         match group, regIndex with
         | 0, 0 ->
@@ -169,27 +197,78 @@ type Vrc6Audio() =
             sawTimer <- t
 
             if sawEnabled && k > 0 then
-                if sawStep < 0 || sawStep > 6 then
-                    for _ in 1..k do
-                        if sawStep = 6 then
-                            sawAccum <- 0
-                            sawStep <- 0
-                        else
-                            sawAccum <- (sawAccum + sawRate) &&& 0xFF
-                            sawStep <- sawStep + 1
-                elif sawStep + k <= 6 then
-                    sawAccum <- (sawAccum + sawRate * k) &&& 0xFF
-                    sawStep <- sawStep + k
-                else
-                    let q = (k - (6 - sawStep) - 1) % 7
-                    sawAccum <- (sawRate * q) &&& 0xFF
-                    sawStep <- q
+                stepSaw k
 
-    member _.Level: int =
-        let p1 = pulseOut p1Enabled p1Mode p1Duty p1Volume p1Step
-        let p2 = pulseOut p2Enabled p2Mode p2Duty p2Volume p2Step
-        let saw = if sawEnabled then (sawAccum >>> 3) &&& 0x1F else 0
-        p1 + p2 + saw
+    member _.AdvanceThrough(cycles: int, volume: int, marks: int[], from: int, upto: int) : unit =
+        let mutable level = levelNow () * volume
+
+        if halt then
+            for i in from .. upto - 1 do
+                marks.[i] <- level
+        else
+            let step1 = effPeriod p1Period + 1
+            let step2 = effPeriod p2Period + 1
+            let stepS = 2 * (effPeriod sawPeriod + 1)
+            let lead = if sawHalf then 0 else 1
+
+            let mutable at1 =
+                if p1Enabled then
+                    max p1Timer 0 + 1
+                else
+                    System.Int32.MaxValue
+
+            let mutable at2 =
+                if p2Enabled then
+                    max p2Timer 0 + 1
+                else
+                    System.Int32.MaxValue
+
+            let mutable atS = 2 * (max sawTimer 0 + 1) - lead
+            let mutable next = min at1 (min at2 atS)
+
+            for i in from..upto do
+                let mark = if i < upto then marks.[i] else cycles
+
+                if mark >= next then
+                    let k1 = reloadsBy at1 step1 mark
+                    let k2 = reloadsBy at2 step2 mark
+                    let kS = reloadsBy atS stepS mark
+
+                    if k1 > 0 then
+                        at1 <- at1 + k1 * step1
+                        p1Step <- (p1Step + k1) &&& 0xF
+
+                    if k2 > 0 then
+                        at2 <- at2 + k2 * step2
+                        p2Step <- (p2Step + k2) &&& 0xF
+
+                    if kS > 0 then
+                        atS <- atS + kS * stepS
+
+                        if sawEnabled then
+                            stepSaw kS
+
+                    next <- min at1 (min at2 atS)
+                    level <- levelNow () * volume
+
+                if i < upto then
+                    marks.[i] <- level
+
+            if p1Enabled then
+                p1Timer <- at1 - cycles - 1
+
+            if p2Enabled then
+                p2Timer <- at2 - cycles - 1
+
+            let clocks = (cycles + lead) / 2
+
+            if clocks > 0 then
+                sawTimer <- (atS + lead) / 2 - clocks - 1
+
+            if cycles &&& 1 = 1 then
+                sawHalf <- not sawHalf
+
+    member _.Level: int = levelNow ()
 
     member _.FullSnapshot() : Vrc6AudioFull =
         { P1Enabled = p1Enabled

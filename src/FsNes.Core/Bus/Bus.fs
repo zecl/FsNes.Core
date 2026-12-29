@@ -1475,8 +1475,13 @@ module Bus =
                 seen <> 0uy
 
         let dots =
-            if ppu.W || not loops || sl >= PpuState.VBlankScanline then
+            if ppu.W || not loops then
                 0
+            elif sl >= PpuState.VBlankScanline then
+                if sl < PpuState.PreRenderScanline && ppu.Status &&& PpuState.VBlankFlag = 0uy then
+                    (PpuState.PreRenderScanline - sl) * line - cy
+                else
+                    0
             elif
                 watched &&& 0x40uy = 0uy
                 || ppu.Status &&& PpuState.SpriteZeroHit <> 0uy
@@ -1491,7 +1496,11 @@ module Bus =
                 else
                     max 0 ((hit - sl) * line + int ppu.Oam.[PpuSprites.OamX] - cy)
 
-        let crowded = PpuSprites.overflowQuietLine ppu
+        let crowded =
+            if sl >= PpuState.VBlankScanline then
+                System.Int32.MaxValue
+            else
+                PpuSprites.overflowQuietLine ppu
 
         let dots =
             if crowded = System.Int32.MaxValue then dots
@@ -1502,6 +1511,31 @@ module Bus =
             dots
         else
             max 0 (dots / 3 - 3)
+
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    let switchPrgOnly (state: BusState) (address: uint16) (value: byte) : bool =
+        let kind = Mapper.prgWriteKind state.MapperLive address value
+
+        if kind = PrgWrite.Other then
+            false
+        else
+            if kind <> PrgWrite.Same then
+                let next = Mapper.cpuWrite state.MapperLive state.CartridgeLive address value
+                let mapped = LanguagePrimitives.PhysicalEquality state.PrgMapMapper state.MapperLive
+
+                if LanguagePrimitives.PhysicalEquality state.CycleMapper state.MapperLive then
+                    state.CycleMapper <- next
+
+                state.MapperLive <- next
+
+                if mapped && kind = PrgWrite.Keeps then
+                    state.PrgMapMapper <- next
+                else
+                    state.RefreshPrgMap()
+
+            state.DataBus <- value
+            state.IdleTaint <- state.IdleTaint + 1
+            true
 
     let replan (state: BusState) : unit =
         if state.PpuBudget = 0 && state.PpuDeferredLive && state.ApuBatchLive then
