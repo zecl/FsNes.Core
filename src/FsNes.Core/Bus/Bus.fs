@@ -64,6 +64,7 @@ module Bus =
 
 #if !FABLE_COMPILER
         let cartRamAt = Mapper.plainPrgRamAt mapper cartridge ppuBus.ChrRamSize
+        let quietMap = Mapper.quietMap mapper cartridge (Mapper.prgMap mapper cartridge)
 
 #endif
         { Ram = Array.zeroCreate<byte> 2048
@@ -125,6 +126,8 @@ module Bus =
           IdleTaint = 0
           CartRamAt = cartRamAt
           CartRamFrom = Mapper.plainPrgRamFrom cartRamAt
+          QuietMap = quietMap
+          QuietRomFrom = Mapper.quietRomFrom quietMap
 #endif
           Tap = BusTap()
           Cheats = CheatTable() }
@@ -673,7 +676,7 @@ module Bus =
 
             if changed &&& PpuState.CtrlBgPattern <> 0uy then
                 fetchBeforeChange state fetchedPatternCount
-            elif changed &&& 0x03uy <> 0uy then
+            elif (state.PpuLive.T >>> 10) &&& 3us <> uint16 (value &&& 0x03uy) then
                 startBeforeChange state fetchedPatternCount
 
             if changed &&& PpuState.CtrlSpriteSize <> 0uy then
@@ -1226,6 +1229,9 @@ module Bus =
 
                                 state'
             | a when a >= 0x8000us ->
+                if (Mapper.chrLatch state'.Mapper).IsSome then
+                    catchUpBgFetch state' |> ignore
+
                 state'.Mapper <- Mapper.cpuWrite state'.Mapper state'.Cartridge a value
                 let next = state'
                 Mapper.applyIrqWrite next.Mapper next.Irq a value
@@ -1418,7 +1424,7 @@ module Bus =
             else
                 0
 
-    let private pollShape (state: BusState) (head: uint16) : int =
+    let private pollShapeTo (state: BusState) (head: uint16) (top: uint16) : int =
         if head < 0x8000us || head > 0xFFF0us then
             0
         else
@@ -1448,15 +1454,134 @@ module Bus =
                     | 0xD0uy when hasAnd -> mask
                     | _ -> 0uy
 
-                if target <> head || watched = 0uy || watched &&& 0x3Fuy <> 0uy then
+                if target <> top || watched = 0uy || watched &&& 0x3Fuy <> 0uy then
                     0
                 else
-                    let cross = if (next &&& 0xFF00us) <> (head &&& 0xFF00us) then 1 else 0
+                    let cross = if (next &&& 0xFF00us) <> (top &&& 0xFF00us) then 1 else 0
                     let period = (if hasAnd then 9 else 7) + cross
                     period ||| (int watched <<< 8) ||| (int branch <<< 16)
 
     let statusPollShape (state: BusState) (head: uint16) : int =
-        if prgFetchIsPure state then pollShape state head else 0
+        if prgFetchIsPure state then
+            pollShapeTo state head head
+        else
+            0
+
+    let private countedShape (state: BusState) (head: uint16) : int =
+        let isPoll (at: uint16) =
+            prgByte state at = 0xADuy
+            && (prgByte state (at + 1us) &&& 7uy) = 2uy
+            && (prgByte state (at + 2us) &&& 0xE0uy) = 0x20uy
+            && prgByte state (at + 3us) = 0x29uy
+
+        if head < 0x8000us || head > 0xFFE0us || not (isPoll head) then
+            0
+        else
+            let mask = prgByte state (head + 4us)
+            let leave = prgByte state (head + 5us)
+
+            let twice =
+                isPoll (head + 7us)
+                && prgByte state (head + 11us) = mask
+                && prgByte state (head + 12us) = leave
+
+            let at = if twice then head + 14us else head + 7us
+            let count = prgByte state at
+            let next = at + 3us
+            let target = uint16 (int next + int (sbyte (prgByte state (at + 2us))))
+
+            if
+                (leave <> 0xF0uy && leave <> 0xD0uy)
+                || (count <> 0xCAuy && count <> 0x88uy && count <> 0xE8uy && count <> 0xC8uy)
+                || prgByte state (at + 1us) <> 0xD0uy
+                || target <> head
+                || mask = 0uy
+                || mask &&& 0x3Fuy <> 0uy
+            then
+                0
+            else
+                let cross = if (next &&& 0xFF00us) <> (head &&& 0xFF00us) then 1 else 0
+                let period = (if twice then 21 else 13) + cross
+
+                period
+                ||| (int mask <<< 8)
+                ||| (int (leave ^^^ 0x20uy) <<< 16)
+                ||| (int count <<< 24)
+
+    let private cellCountedShape (state: BusState) (head: uint16) : int =
+        if
+            head < 0x8000us
+            || head > 0xFFE0us
+            || prgByte state head <> 0xCEuy
+            || prgByte state (head + 2us) >= 0x20uy
+            || prgByte state (head + 3us) <> 0xD0uy
+            || prgByte state (head + 4us) <> 5uy
+            || prgByte state (head + 5us) <> 0xCEuy
+            || prgByte state (head + 8us) <> 0xF0uy
+        then
+            0
+        else
+            let shape = pollShapeTo state (head + 10us) head
+
+            if shape = 0 || prgByte state (head + 13us) <> 0x29uy then
+                0
+            else
+                let cross =
+                    if ((head + 10us) &&& 0xFF00us) <> ((head + 5us) &&& 0xFF00us) then
+                        1
+                    else
+                        0
+
+                (shape + 9 + cross) ||| (0xCE <<< 24)
+
+    let countedPollShape (state: BusState) (head: uint16) : int =
+        let shape = countedShape state head
+        if shape <> 0 then shape else cellCountedShape state head
+
+    let countedPollBack (state: BusState) (op: byte) (pc: uint16) : int =
+        if pc < 0x8010us || pc > 0xFFE0us || not (prgFetchIsPure state) then
+            -1
+        else
+            let polls (back: int) =
+                let head = pc - uint16 back
+
+                prgByte state head = 0xADuy
+                && prgByte state (head + 2us) = 0x20uy
+                && prgByte state (head + 3us) = 0x29uy
+
+            let cell (back: int) =
+                let head = pc - uint16 back
+                prgByte state head = 0xCEuy && prgByte state (head + 5us) = 0xCEuy
+
+            let turn (far: int) =
+                if polls far then far
+                elif polls (far - 7) then far - 7
+                else -1
+
+            match op with
+            | 0xF0uy -> if cell 0 then 0 else turn 14
+            | 0xD0uy ->
+                if cell 10 then 10
+                elif cell 0 || polls 0 then 0
+                else turn 14
+            | 0xADuy ->
+                if prgByte state (pc - 1us) <> 0x20uy then -1
+                elif cell 13 then 13
+                else turn 10
+            | 0x29uy ->
+                if prgByte state (pc - 3us) <> 0x20uy then -1
+                elif cell 15 then 15
+                else turn 12
+            | 0xCAuy
+            | 0x88uy
+            | 0xE8uy
+            | 0xC8uy -> turn 15
+            | 0xCEuy -> if cell 3 then 3 else -1
+            | _ -> -1
+
+    let countedCell (state: BusState) (head: uint16) : int =
+        (int (prgByte state (head + 1us)) ||| (int (prgByte state (head + 2us)) <<< 8))
+        &&& 0x7FF
 
     let statusPollRoom (state: BusState) (shape: int) : int =
         let ppu = state.PpuLive
@@ -1497,10 +1622,18 @@ module Bus =
                     max 0 ((hit - sl) * line + int ppu.Oam.[PpuSprites.OamX] - cy)
 
         let crowded =
-            if sl >= PpuState.VBlankScanline then
+            if dots = 0 || sl >= PpuState.VBlankScanline then
                 System.Int32.MaxValue
             else
-                PpuSprites.overflowQuietLine ppu
+                let last = PpuState.VBlankScanline - 1
+
+                let until =
+                    if dots = System.Int32.MaxValue then
+                        last
+                    else
+                        min last (sl + (cy + dots) / line + 1)
+
+                PpuSprites.overflowQuietLine ppu until
 
         let dots =
             if crowded = System.Int32.MaxValue then dots

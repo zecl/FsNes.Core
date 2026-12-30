@@ -137,6 +137,36 @@ module Vrc =
             { state with Chr = chr }
         | _ -> state
 
+    let holds (v: Variant) (state: State) (addr: uint16) (value: byte) : bool =
+        match regGroup addr with
+        | 0x8000 -> state.PrgLow = (int value &&& 0x3F)
+        | 0xA000 -> state.PrgHigh = (int value &&& 0x3F)
+        | 0x9000 ->
+            if (not v.IsVrc2) && regIndex v addr >= 2 then
+                state.PrgSwap = (value &&& 0x02uy <> 0uy)
+                && state.WramBit = (value &&& 0x01uy <> 0uy)
+            else
+                state.Mirror = mirrorOf v.IsVrc2 value
+        | group when group >= 0xB000 && group <= 0xE000 ->
+            let sub = regIndex v addr
+            let bank = state.Chr.[((group - 0xB000) >>> 12) * 2 + (sub >>> 1)]
+
+            if sub &&& 1 = 1 then
+                (bank >>> 4) = (int value &&& (if v.IsVrc2 then 0x0F else 0x1F))
+            else
+                (bank &&& 0x0F) = (int value &&& 0x0F)
+        | _ -> false
+
+    let movesPrg (v: Variant) (state: State) (addr: uint16) (value: byte) : bool =
+        match regGroup addr with
+        | 0x8000
+        | 0xA000 -> true
+        | 0x9000 ->
+            (not v.IsVrc2)
+            && regIndex v addr >= 2
+            && state.WramBit = (value &&& 0x01uy <> 0uy)
+        | _ -> false
+
     let cpuRead (v: Variant) (state: State) (cart: Cartridge) (addr: uint16) : byte =
         let numBank8 = max 1 (cart.PrgRom.Length / Bank8)
         let last = numBank8 - 1

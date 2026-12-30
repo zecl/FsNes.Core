@@ -63,11 +63,10 @@ module Ppu =
 
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
     let private renderTinted (state: PpuState) (bus: PpuBus) (scanline: int) =
-        bus.DrawIndexes true
+        bus.DrawTinted state.Mask
         PpuBgLine.fillPalette state bus
         let result = renderPlain state bus scanline
         bus.DrawIndexes false
-        tintLine state bus scanline
 #if !FABLE_COMPILER
         bus.ForgetLine scanline
 #endif

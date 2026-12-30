@@ -154,3 +154,22 @@ let ``prgRamEnabled: RAM&enable のみ true（write 経路ゲート・ROM/disabl
 
     Mapper.prgRamEnabled (Sunsoft(cmd Fme7.initial 0x8 0x05, Fme7Irq(), Fme75BAudio()))
     |> should equal false // ROM モード
+
+[<Fact>]
+let ``まとめて進めたときの音量は、5B の大きさになる`` () =
+    let make () =
+        let audio = Fme75BAudio()
+
+        for reg, value in [ 7, 0x3Fuy; 8, 15uy ] do
+            audio.Write(0xC000us, byte reg)
+            audio.Write(0xE000us, value)
+
+        Sunsoft(Fme7.initial, Fme7Irq(), audio)
+
+    let cart = mkCart ()
+    let one, many = make (), make ()
+    Mapper.advanceExpansionAudio one 20
+    let marks = [| 20 |]
+    Mapper.advanceThroughSamples many cart 20 marks 0 1
+    marks.[0] |> should equal (Mapper.expansionLevel one cart)
+    marks.[0] |> should equal (177 * 204)

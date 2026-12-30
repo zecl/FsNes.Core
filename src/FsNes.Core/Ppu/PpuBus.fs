@@ -72,10 +72,14 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         else
             -1
 
-    let mutable activeChrMask = maskOf chr
+    let chrMask = maskOf chr
+    let mutable activeChrMask = chrMask
 
     let mutable chrChanges = 0L
     let mutable chrSwaps = 0L
+    let redrawn = Array.create 8 -1
+    let mutable redraws = 0L
+    let mutable redrawsSeen = 0L
 
     let chrPages =
         if chr.Length &&& 0x3FF = 0 then
@@ -116,10 +120,12 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
     let swapChr () =
         chrChanges <- chrChanges + 1L
         chrSwaps <- chrSwaps + 1L
+        redraws <- redraws + int64 redrawn.Length + 1L
 
     let rowTables = Array.create 256 -1
     let rowChanges = Array.zeroCreate<int64> 256
     let rowPages = Array.zeroCreate<int64> 256
+    let rowRedraws = Array.zeroCreate<int64> 256
     let rowStale = Array.create 256 System.UInt64.MaxValue
     let rowBanks = Array.zeroCreate<int> (256 * 4)
     let rowSlots = Array.zeroCreate<int> 256
@@ -128,6 +134,10 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
     let rowNext = Array.zeroCreate<uint16> 257
     let rowSeen = Array.create 256 -1L
     let rowV = Array.create 256 -1
+    let exRowV = Array.create 256 -1
+    let exRowChanges = Array.zeroCreate<int64> 256
+    let exRowNames = Array.zeroCreate<byte> (256 * 33)
+    let exRowLooks = Array.zeroCreate<byte> (256 * 33)
     let shownRam = Array.zeroCreate<byte> 32
     let bgPlanes = Array.zeroCreate<byte> 64
     let mutable shownTo: uint32[] = Unchecked.defaultof<uint32[]>
@@ -193,6 +203,27 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
 
         old ^^^ tile
 
+    let keepTiles (row: int) (first: int) (colorBit: byte[]) (pal: byte[]) : uint64 =
+        let colors =
+            MemoryMarshal.Cast<byte, uint64>(System.ReadOnlySpan<byte>(colorBit, 0, 264))
+
+        let pals = MemoryMarshal.Cast<byte, uint64>(System.ReadOnlySpan<byte>(pal, 0, 264))
+        let mutable changed = 0UL
+
+        for i in 0 .. colors.Length - 1 do
+            changed <- changed ||| keepTile row ((first + i) &&& 63) (colors.[i] ||| (pals.[i] <<< 2))
+
+        changed
+
+    let sameBytes (a: byte[]) (atA: int) (b: byte[]) (atB: int) (count: int) : bool =
+        let left = System.ReadOnlySpan<byte>(a, atA, count)
+        let right = System.ReadOnlySpan<byte>(b, atB, count)
+        System.MemoryExtensions.SequenceEqual<byte>(left, right)
+
+    let restamp (row: int) : unit =
+        lastStamp <- lastStamp + 1L
+        rowStamp.[row] <- lastStamp
+
     let joinRow (colorBit: byte[]) (pal: byte[]) =
         let joined = System.Span<uint64>(rowTiles, Joined * 96, 33)
 
@@ -234,6 +265,7 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
     let mutable palette = Palette.nesColors
     let mutable outputPalette = Palette.nesColors
     let mutable tinted: uint32[] = Array.empty
+    let tintedPalettes: uint32[][] = Array.create 16 Array.empty
     let mutable redInLowByte = false
 
     let mutable captureLines = false
@@ -270,6 +302,11 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         if chr.[i] <> value then
             chr.[i] <- value
             chrChanges <- chrChanges + 1L
+            let tile = i >>> 4
+
+            if redraws = redrawsSeen || redrawn.[int (redraws - 1L) &&& 7] <> tile then
+                redrawn.[int redraws &&& 7] <- tile
+                redraws <- redraws + 1L
 
             if chrPages.Length > 0 then
                 let page = i >>> 10
@@ -497,12 +534,14 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
             palette <- v
             outputPalette <- v
             tinted <- Array.empty
+            Array.fill tintedPalettes 0 16 Array.empty
 
     member _.RedInLowByte
         with get () = redInLowByte
         and set (v: bool) =
             redInLowByte <- v
             tinted <- Array.empty
+            Array.fill tintedPalettes 0 16 Array.empty
 
     member internal _.DrawIndexes(on: bool) : unit =
         palette <- if on then Palette.indexes else outputPalette
@@ -512,6 +551,17 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
             tinted <- Palette.tinted redInLowByte outputPalette
 
         tinted
+
+    member internal this.DrawTinted(mask: byte) : unit =
+        let at = int (((mask >>> 5) <<< 1) ||| (mask &&& 1uy))
+
+        if tintedPalettes.[at].Length = 0 then
+            let colors = this.TintedColors
+            let emphasis = int (mask >>> 5) <<< 6
+            let keep = if mask &&& 1uy <> 0uy then 0x30 else 0x3F
+            tintedPalettes.[at] <- Array.init 64 (fun i -> colors.[emphasis ||| (i &&& keep)])
+
+        palette <- tintedPalettes.[at]
 
     member _.ChrProtected
         with get () = not (System.Object.ReferenceEquals(activeChr, chr))
@@ -976,6 +1026,103 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         else
             this.FetchBgLoop(bgBase, v0, first, last, System.ReadOnlySpan<uint64>(spread), colorBit, pal)
 
+    member internal _.FastExFetch =
+        exGraphics
+        && chrMask >= 0x3FF
+        && exRam.Length >= 0x400
+        && (not useNtSource || ntInBanks)
+
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    member internal _.FetchExTiles
+        (v0: uint16, first: int, last: int, spread: uint64[], colorBit: byte[], pal: byte[])
+        : uint16 =
+        let sp = System.ReadOnlySpan<uint64>(spread, 0, 256)
+        let chrArr = chr
+        let mask = chrMask
+        let mutable v = int v0
+        let row = (v >>> 12) &&& 7
+        let mutable tile = first
+
+        while tile <= last do
+            let n = min (last - tile + 1) (32 - (v &&& 0x1F))
+            let k = v &&& 0x3FF
+            let bank = memory.NtBanks.[(v >>> 10) &&& 3] * 0x400
+            let names = System.ReadOnlySpan<byte>(memory.Vram, bank + k, n)
+            let looks = System.ReadOnlySpan<byte>(exRam, k, n)
+
+            let cbs =
+                System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint64>(
+                    System.Span<byte>(colorBit, tile * 8, n * 8)
+                )
+
+            let ps =
+                System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint64>(System.Span<byte>(pal, tile * 8, n * 8))
+
+            for i in 0 .. names.Length - 1 do
+                let look = int looks.[i]
+                let at = (((look &&& 0x3F) <<< 12) ||| (int names.[i] <<< 4) ||| row) &&& mask
+                let bits = sp.[int chrArr.[at]] ||| (sp.[int chrArr.[at + 8]] <<< 1)
+                let fill = uint64 (look >>> 6) * 0x0101010101010101UL
+
+                if System.BitConverter.IsLittleEndian then
+                    cbs.[i] <- bits
+                    ps.[i] <- fill
+                else
+                    cbs.[i] <- System.Buffers.Binary.BinaryPrimitives.ReverseEndianness bits
+                    ps.[i] <- System.Buffers.Binary.BinaryPrimitives.ReverseEndianness fill
+
+            tile <- tile + n
+
+            v <-
+                if (v &&& 0x1F) + n = 32 then
+                    (v &&& ~~~0x1F) ^^^ 0x400
+                else
+                    v + n
+
+        uint16 v
+
+    member private _.IsExRowKept(row: int, v0: int) : bool =
+        exRowV.[row] = v0
+        && exRowChanges.[row] = chrChanges
+        && (let left = 32 - (v0 &&& 0x1F)
+            let k = v0 &&& 0x3FF
+            let near = memory.NtBanks.[(v0 >>> 10) &&& 3] * 0x400 + k
+            let far = memory.NtBanks.[((v0 >>> 10) &&& 3) ^^^ 1] * 0x400 + (k &&& ~~~0x1F)
+            let kept = row * 33
+
+            sameBytes exRowNames kept memory.Vram near left
+            && sameBytes exRowLooks kept exRam k left
+            && sameBytes exRowNames (kept + left) memory.Vram far (33 - left)
+            && sameBytes exRowLooks (kept + left) exRam (k &&& ~~~0x1F) (33 - left))
+
+    member private _.CopyExRow(row: int, v0: int) : unit =
+        let left = 32 - (v0 &&& 0x1F)
+        let k = v0 &&& 0x3FF
+        let near = memory.NtBanks.[(v0 >>> 10) &&& 3] * 0x400 + k
+        let far = memory.NtBanks.[((v0 >>> 10) &&& 3) ^^^ 1] * 0x400 + (k &&& ~~~0x1F)
+        System.Array.Copy(memory.Vram, near, exRowNames, row * 33, left)
+        System.Array.Copy(exRam, k, exRowLooks, row * 33, left)
+        System.Array.Copy(memory.Vram, far, exRowNames, row * 33 + left, 33 - left)
+        System.Array.Copy(exRam, k &&& ~~~0x1F, exRowLooks, row * 33 + left, 33 - left)
+        exRowV.[row] <- v0
+        exRowChanges.[row] <- chrChanges
+
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    member internal this.FetchExRow(v0: uint16, spread: uint64[], colorBit: byte[], pal: byte[]) : int =
+        let row = rowOf v0
+        let at = int v0 &&& 0x7FFF
+
+        if not (this.IsExRowKept(row, at)) then
+            rowNext.[row] <- this.FetchExTiles(v0, 0, 32, spread, colorBit, pal)
+            this.CopyExRow(row, at)
+            rowTables.[row] <- -1
+            rowV.[row] <- -1
+
+            if keepTiles row (columnOf v0) colorBit pal <> 0UL then
+                restamp row
+
+        at
+
     member internal _.FastLatchFetch =
         followsLatch
         && not suppressA12
@@ -1049,6 +1196,49 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         && (rowChanges.[row] = chrChanges
             || rowPages.[row] = sliceChanges (bgBase >>> 10) (row &&& 7))
 
+    member private _.ColumnsWith(v0: uint16, name: byte) : uint64 =
+        let line = int v0 &&& 0x3E0
+        let table = (int v0 >>> 10) &&& 2
+        let left = memory.NtBanks.[table] * 0x400 + line
+        let right = memory.NtBanks.[table + 1] * 0x400 + line
+        let names = Vector256.Create<byte> name
+
+        let columns (at: int) =
+            Vector256.ExtractMostSignificantBits(
+                Vector256.Equals(Vector256.Create<byte>(System.ReadOnlySpan<byte>(memory.Vram, at, 32)), names)
+            )
+
+        uint64 (columns left) ||| (uint64 (columns right) <<< 32)
+
+    member private this.FollowChr(row: int, bgBase: int, v0: uint16) : unit =
+        let first = bgBase >>> 10
+
+        if
+            rowTables.[row] = this.TablesOf v0
+            && Vector128.EqualsAll(
+                Vector128.Create<int>(System.ReadOnlySpan<int>(chrBanks, first, 4)),
+                Vector128.Create<int>(System.ReadOnlySpan<int>(rowBanks, row * 4, 4))
+            )
+        then
+            let now = sliceChanges first (row &&& 7)
+            let since = rowRedraws.[row]
+
+            if rowPages.[row] <> now && now >= 0L && redraws - since <= int64 redrawn.Length then
+                for n in since .. redraws - 1L do
+                    let tile = redrawn.[int n &&& 7]
+
+                    for slot in 0..3 do
+                        if (chrBanks.[first + slot] >>> 10) % chrPages.Length = (tile >>> 6) then
+                            rowStale.[row] <-
+                                rowStale.[row] ||| this.ColumnsWith(v0, byte ((slot <<< 6) ||| (tile &&& 0x3F)))
+
+                rowPages.[row] <- now
+
+            if rowPages.[row] = now then
+                rowChanges.[row] <- chrChanges
+                rowRedraws.[row] <- redraws
+                redrawsSeen <- redraws
+
     member private this.SlotsShown(row: int, v0: uint16) : int =
         if rowSlotsAt.[row] <> int v0 then
             let gen = uint64 (uint32 memory.NtGen) <<< 32
@@ -1090,6 +1280,9 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         if stale <> 0UL then
             this.SpreadStale(row >>> 3, stale)
 
+        if rowChanges.[row] <> chrChanges then
+            this.FollowChr(row, bgBase, v0)
+
         if
             rowStale.[row] &&& shownFrom (columnOf v0) = 0UL
             && (this.IsRowFrom(row, bgBase, v0) || this.OnlyUnusedBanksMoved(row, bgBase, v0))
@@ -1115,11 +1308,14 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         if not (this.IsRowFrom(row, bgBase, v0)) then
             rowTables.[row] <- this.TablesOf v0
             rowChanges.[row] <- chrChanges
+            rowRedraws.[row] <- redraws
+            redrawsSeen <- redraws
             rowPages.[row] <- sliceChanges (bgBase >>> 10) (row &&& 7)
             System.ReadOnlySpan<int>(chrBanks, bgBase >>> 10, 4).CopyTo(System.Span<int>(rowBanks, row * 4, 4))
             rowStale.[row] <- System.UInt64.MaxValue
 
         rowSlotsAt.[row] <- -1
+        exRowV.[row] <- -1
         let first = columnOf v0
         let shown = shownFrom first
         let mutable stale = rowStale.[row] &&& shown
@@ -1128,14 +1324,7 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
 
         if System.Numerics.BitOperations.PopCount stale > FewTiles then
             this.FetchBgTiles(bgBase, v0, 0, 32, spread, colorBit, pal) |> ignore
-
-            let colors =
-                MemoryMarshal.Cast<byte, uint64>(System.ReadOnlySpan<byte>(colorBit, 0, 264))
-
-            let pals = MemoryMarshal.Cast<byte, uint64>(System.ReadOnlySpan<byte>(pal, 0, 264))
-
-            for i in 0 .. colors.Length - 1 do
-                changed <- changed ||| keepTile row ((first + i) &&& 63) (colors.[i] ||| (pals.[i] <<< 2))
+            changed <- keepTiles row first colorBit pal
         else
             while stale <> 0UL do
                 let column = System.Numerics.BitOperations.TrailingZeroCount stale
@@ -1156,8 +1345,7 @@ type PpuBus(chrData: byte[], mirror: NametableMirror, chrRamSize: int, cartRamSi
         this.SeeRow(row, v0)
 
         if changed <> 0UL then
-            lastStamp <- lastStamp + 1L
-            rowStamp.[row] <- lastStamp
+            restamp row
 
     member internal this.FetchBgRow(bgBase: int, v0: uint16, spread: uint64[], colorBit: byte[], pal: byte[]) : int =
         let row = rowOf v0

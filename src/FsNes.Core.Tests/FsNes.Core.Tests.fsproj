@@ -257,6 +257,7 @@
     <Compile Include="Unit/Emulator/InterruptBoundaryTests.fs" />
     <Compile Include="Unit/Emulator/IdleWatchTests.fs" />
     <Compile Include="Unit/Emulator/StatusPollSkipTests.fs" />
+    <Compile Include="Unit/Emulator/WaitLoopSkipTests.fs" />
     <Compile Include="Unit/Emulator/OamDmaBlockTests.fs" />
     <Compile Include="Unit/Emulator/QuietCpuTests.fs" />
     <Compile Include="Golden/NestestTests.fs" />

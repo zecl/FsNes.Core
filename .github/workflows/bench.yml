@@ -2,7 +2,7 @@ name: Bench regression
 
 # PR の base と head を同じ runner で A/B/B/A に回し、どれかの ROM で head の区切りの最良が 10% を超えて遅ければ落とす。
 # Tailcalls を外した版は +13〜15%（tools/bench/README.md）。
-# 8 往復と --preheat 10 の根拠: 同じ版どうしを 8 往復で比べて赤になるのは 0.0%。--preheat 2 だと温まりきる前を測り、33.1% が赤になる。
+# 8 往復と --preheat 40 の根拠: 同じ版どうしを 8 往復で比べて赤になるのは 0.0%。--preheat 10 だと温まりきる前を測る ROM がある（4-scanline_timing）。
 # 温まるまでの遅れは、この門では見えない（tools/bench/README.md の「門の温め」）。
 # CI_RUNS_ON が無いとき（GitHub のマシン）は、時間は測るだけで落とさない。命令数と確保量の門はどちらでも落とす。
 # 走らせるマシンは、リポジトリの変数 CI_RUNS_ON で選ぶ（ラベルの JSON の配列）。無ければ GitHub のマシン。
@@ -55,7 +55,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
           GATE: ${{ vars.CI_RUNS_ON && '--fail-over 10' || '' }}
-        run: dotnet fsi tools/bench/ab.fsx "$BASE" HEAD --rounds 8 --warmup 300 --frames 1500 --preheat 10 $GATE
+        run: dotnet fsi tools/bench/ab.fsx "$BASE" HEAD --rounds 8 --warmup 300 --frames 1500 --preheat 40 $GATE
 
       # ms の門が揺れで落ちても回す（命令数で、本当に遅くなったのかを見分けるため）。
       # 命令数は機械の速さに左右されない。cachegrind で NativeAOT の 1 フレームを数え、1% を超えて増えたら落とす。

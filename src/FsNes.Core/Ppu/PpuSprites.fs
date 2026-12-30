@@ -422,7 +422,37 @@ module PpuSprites =
                 state.Status <- state.Status ||| PpuState.SpriteOverflow
 
 #if !FABLE_COMPILER
-    let overflowQuietLine (state: PpuState) : int =
+    let private firstOverflowLine (state: PpuState) (from: int) (until: int) : int =
+        let lo = state.OamIndexLo
+        let hi = state.OamIndexHi
+        let height = spriteHeight state.Ctrl
+        let mutable line = from
+        let mutable inRange = 0
+
+        for y in max 0 (from + 2 - height) .. from do
+            inRange <- inRange + bitCount lo.[y] + bitCount hi.[y]
+
+        let mutable searching = true
+
+        while searching && line < until do
+            inRange <- inRange + bitCount lo.[line + 1] + bitCount hi.[line + 1]
+
+            if
+                inRange >= int Crowd
+                && overflowDot state.Oam line height <> System.Int32.MaxValue
+            then
+                searching <- false
+            else
+                let leaving = line + 2 - height
+
+                if leaving >= 0 then
+                    inRange <- inRange - bitCount lo.[leaving] - bitCount hi.[leaving]
+
+                line <- line + 1
+
+        line
+
+    let overflowQuietLine (state: PpuState) (until: int) : int =
         if
             state.Status &&& PpuState.SpriteOverflow <> 0uy
             || state.Mask &&& (PpuState.MaskBgEnable ||| PpuState.MaskSprEnable) = 0uy
@@ -430,19 +460,21 @@ module PpuSprites =
             System.Int32.MaxValue
         elif state.OamAddr <> 0uy || state.SprHeld.[HeldStarted] <> 0uy then
             state.Scanline
-        elif state.OamCrowded then
-            let mutable line = max 0 state.Scanline
+        else
+            ensureOamIndex state
 
-            while line < PpuState.VBlankScanline - 1
-                  && FsNes.Core.FastArray.itemUnchecked (line + 1) state.OamNearby < Crowd do
-                line <- line + 1
+            if state.OamCrowded then
+                let mutable line = max 0 state.Scanline
 
-            if line < PpuState.VBlankScanline - 1 then
-                line
+                while line < until
+                      && FsNes.Core.FastArray.itemUnchecked (line + 1) state.OamNearby < Crowd do
+                    line <- line + 1
+
+                line <- firstOverflowLine state line until
+
+                if line < until then line else System.Int32.MaxValue
             else
                 System.Int32.MaxValue
-        else
-            System.Int32.MaxValue
 
 #endif
 #if FABLE_COMPILER

@@ -607,7 +607,17 @@ module Mapper =
         | Mmc1 _
         | Mmc1a _
         | Mmc3 _
-        | TxSRom _ -> true
+        | TxSRom _
+        | Mmc4 _
+        | Mmc5 _
+        | Vrc3 _
+        | Vrc6 _
+        | Vrc7 _
+        | Namco163 _
+        | Jaleco _
+        | Sunsoft _
+        | Sunsoft4 _ -> true
+        | Vrc(_, v, _) -> v.Wram <> Vrc.OneBitLatch
         | _ -> false
 
     let vrcIrq (state: MapperState) : VrcIrq option =
@@ -754,7 +764,8 @@ module Mapper =
     let advancesThroughSamples (state: MapperState) : bool =
         match state with
         | Vrc6 _
-        | Namco163 _ -> true
+        | Namco163 _
+        | Sunsoft _ -> true
         | _ -> false
 
     let advanceThroughSamples
@@ -769,6 +780,7 @@ module Mapper =
         | Vrc6(_, _, _, audio) -> audio.AdvanceThrough(cycles, ExpansionVolume.Vrc6, marks, from, upto)
         | Namco163(_, _, audio) ->
             audio.AdvanceThrough(cycles, ExpansionVolume.namco163 cart.Header.Submapper, marks, from, upto)
+        | Sunsoft(_, _, audio) -> audio.AdvanceThrough(cycles, ExpansionVolume.Sunsoft5B, marks, from, upto)
         | _ -> ()
 
     let mmc5IrqPending (state: MapperState) : bool =
@@ -1185,10 +1197,14 @@ module Mapper =
 
 #if !FABLE_COMPILER
     let plainPrgRamAt (state: MapperState) (cart: Cartridge) (chrRamSize: int) : int =
-        let start = prgRamBase state cart
+        let start =
+            match state with
+            | Mmc5(s, _, _) -> (s.PrgRamBank % max 1 (cart.PrgRam.Length / 0x2000)) * 0x2000
+            | _ -> prgRamBase state cart
 
         let blocked =
             match state with
+            | Mmc5(s, _, _) -> not (Mapper5.prgRamWritable s)
             | Mmc1 s when Mapper1.isSnrom cart chrRamSize ->
                 Mapper1.snromA12Matters s || Mapper1.snromChrDisablesRam s false
             | _ -> false
@@ -1205,6 +1221,22 @@ module Mapper =
 
     let plainPrgRamFrom (ramAt: int) : int = if ramAt >= 0 then 0x6000 else 0x10000
 
+    [<Literal>]
+    let RamWindow = -0x2000
+
+    let quietMap (state: MapperState) (cart: Cartridge) (map: int[]) : int[] =
+        match state with
+        | Mmc5(s, _, _) when map.Length = 0 && cart.PrgRam.Length > 0 && cart.PrgRom.Length >= 0x2000 ->
+            let banks = cart.PrgRom.Length / 0x2000
+
+            Array.init 4 (fun w ->
+                let struct (isRom, bank) = Mapper5.prgWindow s w
+                if isRom then (bank % banks) * 0x2000 else RamWindow)
+        | _ -> map
+
+    let quietRomFrom (map: int[]) : int =
+        0x8000 + 0x2000 * (1 + System.Array.LastIndexOf(map, RamWindow))
+
 #endif
     let prgWriteKind (state: MapperState) (address: uint16) (value: byte) : PrgWrite =
         match state with
@@ -1219,8 +1251,8 @@ module Mapper =
             else
                 let slot = int (s.BankSelect &&& 0x07uy)
 
-                if slot < 6 then PrgWrite.Other
-                elif s.Banks.[slot] = value then PrgWrite.Same
+                if s.Banks.[slot] = value then PrgWrite.Same
+                elif slot < 6 then PrgWrite.Other
                 else PrgWrite.Moves
         | Sunsoft(s, _, _) when address < 0xC000us ->
             if address < 0xA000us then
@@ -1233,6 +1265,8 @@ module Mapper =
                     PrgWrite.Same
                 else
                     PrgWrite.Moves
+            elif s.Command < 8 && s.Chr.[s.Command] = value then
+                PrgWrite.Same
             else
                 PrgWrite.Other
         | Mmc1 s
@@ -1248,6 +1282,67 @@ module Mapper =
                 PrgWrite.Moves
             else
                 PrgWrite.Other
+        | Sunsoft4 s when address >= 0xF000us ->
+            if s.PrgRam <> (value &&& 0x10uy <> 0uy) then PrgWrite.Other
+            elif s.PrgBank = (value &&& 0x0Fuy) then PrgWrite.Same
+            else PrgWrite.Moves
+        | Vrc6(s, _, _, _) ->
+            match Vrc.regGroup address with
+            | 0x8000 ->
+                if s.Prg16 = (int value &&& 0x0F) then
+                    PrgWrite.Same
+                else
+                    PrgWrite.Moves
+            | 0xC000 ->
+                if s.Prg8 = (int value &&& 0x1F) then
+                    PrgWrite.Same
+                else
+                    PrgWrite.Moves
+            | _ -> PrgWrite.Other
+        | Namco163(s, _, _) when address >= 0xE000us && address < 0xF800us ->
+            let slot = (int address - 0xE000) >>> 11
+            let changed = s.Prg.[slot] ^^^ value
+
+            if changed = 0uy then
+                PrgWrite.Same
+            elif slot = 0 && changed &&& 0x40uy <> 0uy then
+                PrgWrite.Other
+            else
+                PrgWrite.Moves
+        | Vrc(s, v, _) ->
+            if Vrc.holds v s address value then PrgWrite.Same
+            elif Vrc.movesPrg v s address value then PrgWrite.Moves
+            else PrgWrite.Other
+        | Vrc7(s, v, _, _) ->
+            if Vrc7.holds v s address value then PrgWrite.Same
+            elif Vrc7.movesPrg v address then PrgWrite.Moves
+            else PrgWrite.Other
+        | Vrc1 s ->
+            let bank = int value &&& 0x0F
+
+            match Vrc.regGroup address with
+            | 0x8000 when s.Prg8000 = bank -> PrgWrite.Same
+            | 0xA000 when s.PrgA000 = bank -> PrgWrite.Same
+            | 0xC000 when s.PrgC000 = bank -> PrgWrite.Same
+            | 0x8000
+            | 0xA000
+            | 0xC000 -> PrgWrite.Moves
+            | _ -> PrgWrite.Other
+        | Vrc3(s, _) when address >= 0xF000us ->
+            if s.Prg16 = (int value &&& 0x07) then
+                PrgWrite.Same
+            else
+                PrgWrite.Moves
+        | Mmc2(s, _) when Vrc.regGroup address = 0xA000 ->
+            if s.PrgBank = (int value &&& 0x0F) then
+                PrgWrite.Same
+            else
+                PrgWrite.Moves
+        | Mmc4(s, _) when Vrc.regGroup address = 0xA000 ->
+            if s.PrgBank = (int value &&& 0x0F) then
+                PrgWrite.Same
+            else
+                PrgWrite.Moves
         | Uxrom _
         | Un1rom _ -> PrgWrite.Moves
         | _ -> PrgWrite.Other

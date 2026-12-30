@@ -43,6 +43,21 @@ let ``overflow は最新の samples を保持する`` () =
     drained.[drained.Length - 1] |> should equal (int16 (AudioBuffer.Capacity + 4))
     drained.[0] |> should equal 5s
 
+[<Theory>]
+[<InlineData(3, 5)>]
+[<InlineData(5, 5)>]
+[<InlineData(0, 4)>]
+[<InlineData(0, 8192)>]
+[<InlineData(7, 8192)>]
+[<InlineData(100, 0)>]
+let ``drain は端をまたいでも、書いた順に全部返す`` (write: int, count: int) =
+    let buf = Array.init AudioBuffer.Capacity (fun i -> int16 (i + 1))
+
+    let expected =
+        Array.init count (fun i -> int16 ((write - count + i + AudioBuffer.Capacity) % AudioBuffer.Capacity + 1))
+
+    Assert.Equal<int16[]>(expected, AudioBuffer.drain buf write count)
+
 [<Fact>]
 let ``tail は write 後方の直近 N を時系列順で返す（wrap 無し）`` () =
     let buf = Array.zeroCreate<int16> AudioBuffer.Capacity

@@ -318,6 +318,86 @@ let ``renderScanline ext-attr: per-tile で ExRAM の CHR bank+palette を供給
     let state' = PpuBackground.renderScanline state bus
     state'.FrameBuffer.[8] |> should equal Palette.nesColors.[0x16]
 
+let private exBus (rnd: System.Random) (chrSize: int) (sources: int[] option) =
+    let chr = Array.zeroCreate<byte> chrSize
+    rnd.NextBytes chr
+    let ex = Array.zeroCreate<byte> 1024
+    rnd.NextBytes ex
+    let bus = PpuBus(chr, Vertical)
+
+    for a in 0x2000..0x27FF do
+        bus.Write(uint16 a, byte (rnd.Next 256))
+
+    bus.SetFill(byte (rnd.Next 256), byte (rnd.Next 256))
+    sources |> Option.iter bus.SetNtSources
+    bus.SetExGraphics(true, ex)
+    bus
+
+let private exSources =
+    [ None, true
+      Some [| -1; -2; -2; -1 |], true
+      Some [| 0; -1; -2; 0 |], true
+      Some [| -3; -1; -1; -2 |], false
+      Some [| -1; -4; -2; -4 |], false ]
+
+[<Fact>]
+let ``拡張グラフィックのまとめ取りは、CHR の大きさが 2 のべき乗で、表が面に収まるときだけ使う`` () =
+    let rnd = System.Random 20261230
+
+    for size, wide in [ 0x400, true; 0x2000, true; 0x6000, false; 0x40000, true; 0x100000, true ] do
+        for sources, inBanks in exSources do
+            let bus = exBus rnd size sources
+            bus.FastExFetch |> should equal (wide && inBanks)
+            bus.SetExGraphics(false, Array.empty)
+            bus.FastExFetch |> should equal false
+
+[<Fact>]
+let ``拡張グラフィックの背景は、どこから何枚取っても、1 枚ずつ読んだ値と同じ`` () =
+    let rnd = System.Random 23632
+
+    for size in [ 0x400; 0x2000; 0x6000; 0x40000; 0x100000 ] do
+        for sources, _ in exSources do
+            let bus = exBus rnd size sources
+
+            for _ in 1..200 do
+                let v0 = uint16 (rnd.Next 0x8000)
+
+                let state =
+                    { PpuState.create () with
+                        Mask = 0x08uy
+                        V = v0
+                        T = v0 }
+
+                PpuBackground.startFetch state bus
+                let start = state.BgFetchV
+                start |> should equal v0
+                let upTo = 1 + rnd.Next 33
+                PpuBackground.catchUpFetch state bus (rnd.Next upTo) |> ignore
+                PpuBackground.catchUpFetch state bus upTo |> ignore
+
+                let mutable v = start
+
+                for tile in 0 .. upTo - 1 do
+                    let name = bus.Read(PpuBackground.nametableAddr v)
+                    let look = bus.ExRamAttr v
+                    let row = int (v >>> 12) &&& 7
+                    let lo = int (bus.ExAttrPattern(look, name, row, 0))
+                    let hi = int (bus.ExAttrPattern(look, name, row, 1))
+
+                    for x in 0..7 do
+                        let bit = 7 - x
+                        let want = ((lo >>> bit) &&& 1) ||| (((hi >>> bit) &&& 1) <<< 1)
+
+                        if
+                            int state.BgSrcColorBit.[tile * 8 + x] <> want
+                            || state.BgSrcPal.[tile * 8 + x] <> (look >>> 6)
+                        then
+                            failwithf "size=%X sources=%A v=%04X upTo=%d tile=%d x=%d" size sources start upTo tile x
+
+                    v <- PpuBackground.incrementCoarseX v
+
+                state.BgFetchV |> should equal v
+
 [<Fact>]
 let ``renderScanline ext-attr off（既定）: bgPatternBase のバンクとふつうの属性で描く`` () =
     let chr = Array.zeroCreate<byte> 0x40000
@@ -868,3 +948,190 @@ let ``NT に見せたカートリッジの CHR-RAM への書き込みも、パ�
     let after = renderLine bus true 0uy 0us
     after |> should equal (renderLine bus false 0uy 0us)
     after |> should not' (equal before)
+
+[<Fact>]
+let ``拡張グラフィックの行を使い回しても、毎回取り直した画と同じ`` () =
+    let rnd = System.Random 335
+    let looks = Array.init 2 (fun _ -> Array.zeroCreate<byte> 1024)
+
+    // 控えを使う側と、1 行ごとに取り直す側（CaptureLines のあいだは控えを使わない）
+    let buses =
+        Array.init 2 (fun i ->
+            let bus = PpuBus(Array.empty, Vertical, 0x2000)
+            bus.CaptureLines <- (i = 1)
+            bus)
+
+    let states = Array.init 2 (fun _ -> PpuState.create ())
+
+    let write (address: int) (value: byte) =
+        for bus in buses do
+            bus.Write(uint16 address, value)
+
+    let look (at: int) (value: byte) =
+        for ex in looks do
+            ex.[at] <- value
+
+    let graphics (on: bool) =
+        for i in 0..1 do
+            buses.[i].SetExGraphics(on, (if on then looks.[i] else Array.empty))
+
+    for at in 0..0x27FF do
+        write at (byte (rnd.Next 256))
+
+    for at in 0..0x3FF do
+        look at (byte (rnd.Next 256))
+
+    for at in 0..31 do
+        write (0x3F00 + at) (byte (rnd.Next 64))
+
+    let mutable v = 0us
+    let mutable fineX = 0uy
+    let mutable mask = 0x0Auy
+
+    for frame in 0..79 do
+        match rnd.Next 10 with
+        | 0 -> write (0x3F00 + rnd.Next 32) (byte (rnd.Next 64))
+        | 1 -> v <- uint16 (rnd.Next 0x7000)
+        | 2 -> v <- v ^^^ uint16 (1 + rnd.Next 31)
+        | 3 -> v <- v ^^^ 0x0400us
+        | 4 -> fineX <- byte (rnd.Next 8)
+        | 5 -> mask <- mask ^^^ 0x02uy
+        | _ -> ()
+
+        // 同じ絵が並ぶ行。横に動いても読んだ値は同じなので、位置も見ないと見落とす
+        if rnd.Next 3 = 0 then
+            let row = rnd.Next 32
+            let name = byte (rnd.Next 256)
+            let ex = byte (rnd.Next 256)
+
+            for at in 0..31 do
+                write (0x2000 + row * 32 + at) name
+                write (0x2400 + row * 32 + at) name
+                look (row * 32 + at) ex
+
+        for line in 0..239 do
+            match rnd.Next 60 with
+            | 0 -> write (0x2000 + rnd.Next 0x800) (byte (rnd.Next 256))
+            | 1 -> look (rnd.Next 0x400) (byte (rnd.Next 256))
+            | 2 when frame % 8 = 0 -> write (rnd.Next 0x2000) (byte (rnd.Next 256)) // 毎コマ書くと控えが残らない
+            | 3 -> graphics (rnd.Next 4 > 0)
+            | _ -> ()
+
+            let at =
+                uint16 (((int v &&& 0x7FFF) + (line >>> 3) * 32) &&& 0xFFF ||| ((line &&& 7) <<< 12))
+
+            for i in 0..1 do
+                let state = states.[i]
+                state.Scanline <- line
+                state.Mask <- mask
+                state.X <- fineX
+                state.V <- at
+                state.T <- at
+                PpuBackground.renderScanline state buses.[i] |> ignore
+
+            for x in line * 256 .. line * 256 + 255 do
+                if states.[0].FrameBuffer.[x] <> states.[1].FrameBuffer.[x] then
+                    failwithf "frame=%d line=%d x=%d ex=%b" frame line (x &&& 255) buses.[0].ExGraphics
+
+            if states.[0].V <> states.[1].V then
+                failwithf "frame=%d line=%d の V" frame line
+
+[<Fact>]
+let ``絵を何枚か書き換えながら同じ行を何度描いても、1 枚ずつ読んだ行と同じ`` () =
+    let rng = System.Random 337
+    // 絵の置き場は 8 面。バンクで重ねると、同じ絵が 2 つの番号で見える
+    let buses = Array.init 2 (fun _ -> PpuBus(Array.empty, Vertical, 0x2000))
+    let slow = buses.[1]
+    slow.OnAddress <- ignore
+    slow.OnNametableFetch <- ignore
+
+    let write (a: int) (value: byte) =
+        for bus in buses do
+            bus.Write(uint16 a, value)
+
+    // 行に並ぶ絵を絞る。どの番号も出る行だと、書き換えた絵が載っているかの判定が試せない
+    // 1 行おきに、使う面を 2 つに絞る。使っていない面のバンクだけが動く場面を作る
+    let name (a: int) =
+        byte ((rng.Next(if a &&& 0x20 = 0 then 4 else 2) <<< 6) ||| rng.Next 12)
+
+    for a in 0..0x1FFF do
+        write a (byte (rng.Next 256))
+
+    for a in 0x2000..0x2FFF do
+        write a (if a &&& 0x3FF >= 0x3C0 then byte (rng.Next 256) else name a)
+
+    for i in 0..31 do
+        write (0x3F00 + i) (byte i)
+
+    let mutable lastTile = 0
+    let mutable shown = 0
+    let mutable ctrl = 0uy
+    let mutable v = 0us
+
+    for n in 1..20000 do
+        match rng.Next 40 with
+        | 0 ->
+            // たまに 1 KB の区切りからずらす
+            let off = if rng.Next 4 = 0 then 0x200 else 0
+
+            let banks =
+                Array.init 8 (fun i -> (if rng.Next 3 = 0 then rng.Next 8 else i) * 0x400 + off)
+
+            for bus in buses do
+                bus.SetChrBanks banks
+        | 1 ->
+            let m = [ Horizontal; Vertical; SingleScreenLower; SingleScreenUpper ].[rng.Next 4]
+
+            for bus in buses do
+                bus.SetMirror m
+        | 2 ->
+            let chr = Array.init 0x2000 (fun _ -> byte (rng.Next 256))
+
+            for bus in buses do
+                bus.LoadChr chr
+        | 3
+        | 4
+        | 5 ->
+            let a = 0x2000 + rng.Next 0x1000 &&& ~~~0x3E0 ||| (rng.Next 2 <<< 5)
+            write a (name a)
+        | 6 ->
+            let sources = Array.init 4 (fun _ -> -1 - rng.Next 2)
+
+            for bus in buses do
+                bus.SetNtSources sources
+        | 7 ->
+            for bus in buses do
+                bus.ClearNtSources()
+        | _ -> ()
+
+        // 1 回に変える絵の数は、覚えておける 8 枚の前後まで
+        for _ in 1 .. (if rng.Next 4 = 0 then rng.Next 12 else rng.Next 3) do
+            if rng.Next 3 > 0 then
+                lastTile <- (rng.Next 8 <<< 6) ||| rng.Next 14
+
+            write (lastTile * 16 + rng.Next 2 * 8 + rng.Next 2) (byte (rng.Next 256))
+
+        // 続けて同じ行を描く。毎回ちがう行だと、覚えた 8 枚があふれてからしか戻らない
+        if rng.Next 6 = 0 then
+            ctrl <- byte (rng.Next 2 * 0x10)
+
+            v <-
+                uint16 (
+                    (rng.Next 3 * 9)
+                    ||| (rng.Next 2 <<< 5)
+                    ||| (rng.Next 4 <<< 10)
+                    ||| (rng.Next 2 <<< 12)
+                )
+
+        slow.SuppressA12 <- false
+        let expected = renderLineAt 0uy slow false ctrl v
+        slow.FastBgFetch |> should equal false
+        let actual = renderLineAt 0uy buses.[0] true ctrl v
+
+        if actual <> expected then
+            failwithf "%d 回目 v=%04X ctrl=%02X" n v ctrl
+
+        if buses.[0].FastBgFetch then
+            shown <- shown + 1
+
+    shown |> should equal 20000

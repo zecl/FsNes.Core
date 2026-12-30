@@ -182,6 +182,22 @@ let ``途中の書き込みでスクロールの先だけが変わると、横�
     runs bus 10 |> should equal [ 0, color 0x21 ]
     runs bus 11 |> should not' (equal [ 0, color 0x21 ])
 
+[<Theory>]
+[<InlineData(0x00uy)>]
+[<InlineData(0x80uy)>]
+let ``$2006 でスクロールの先が変わったあとの $2000 も、前と同じ値かどうかによらず、書いた行の横の位置は変えない`` (value: byte) =
+    let bus = newBus 0x1Euy
+    idleTo 100 bus
+    writeAt bus 0x2006us 0x04uy |> ignore
+    finishLine bus
+    idleTo 100 bus
+    writeAt bus 0x2000us value |> ignore
+    finishLine bus
+    finishLine bus
+    runs bus 10 |> should equal [ 0, color 0x21 ]
+    runs bus 11 |> should equal [ 0, color 0x20 ]
+    runs bus 12 |> should equal [ 0, color 0x21 ]
+
 // MMC2・MMC4 は、タイル $FE の絵を読んだ時に CHR のバンクが替わる。
 // 出典: https://www.nesdev.org/wiki/MMC2 （CHR banking）
 [<Theory>]
