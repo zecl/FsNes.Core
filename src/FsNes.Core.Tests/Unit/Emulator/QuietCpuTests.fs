@@ -115,6 +115,11 @@ let private compareBytes (seen: int[]) (name: string) (bytes: byte[]) (idleSkip:
             Assert.True((a = b), $"{name}: {frame} フレーム目の音が違う")
             Assert.True((state slow = state emu.Machine), $"{name}: {frame} フレーム目の状態が違う")
 
+            let pictures =
+                (NesMachine.ppu slow).FrameBuffer.AsSpan().SequenceEqual((emu :> IEmulator).FrameBuffer.AsSpan())
+
+            Assert.True(pictures, $"{name}: {frame} フレーム目の画が違う")
+
     frame
 
 let private compareRuns (seen: int[]) (seed: int) (mapper: int) (prg16: int) (idleSkip: bool) (frames: int) : int =
@@ -239,10 +244,19 @@ let ``次の区切りまで 8 サイクル残っているときだけ、バン�
     Assert.Equal((if quiet then 0xE107us else 0xE104us), cpu.PC)
     Assert.Equal((if quiet then 4 else 0), bus.Lag)
 
-let private prgBus (mapper: int) =
-    let bytes = bankSwitchRom 1
-    bytes.[6] <- byte ((mapper &&& 0x0F) <<< 4)
+let private withBoard (mapper: int) (submapper: int) (bytes: byte[]) : byte[] =
+    bytes.[6] <- (bytes.[6] &&& 0x0Fuy) ||| byte ((mapper &&& 0x0F) <<< 4)
     bytes.[7] <- byte (mapper &&& 0xF0)
+
+    if submapper > 0 then
+        bytes.[7] <- bytes.[7] ||| 0x08uy
+        bytes.[8] <- byte (submapper <<< 4)
+        bytes.[10] <- 7uy
+
+    bytes
+
+let private boardBus (mapper: int) (submapper: int) =
+    let bytes = withBoard mapper submapper (bankSwitchRom 1)
 
     match INes.parse bytes with
     | Ok cart ->
@@ -250,28 +264,23 @@ let private prgBus (mapper: int) =
         Bus.create cart (Mapper.create cart).Value (PpuState.create ()) ppuBus
     | Error e -> failwith $"{e}"
 
+let private prgBus (mapper: int) = boardBus mapper 0
+
 let private picture (bus: BusState) =
     Mapper.currentMirror bus.MapperLive bus.CartridgeLive,
     List.ofArray (Mapper.chrBankOffsets bus.MapperLive bus.CartridgeLive),
     Mapper.chrProtected bus.MapperLive
 
-[<Theory>]
-[<InlineData(1)>]
-[<InlineData(155)>]
-[<InlineData(2)>]
-[<InlineData(94)>]
-[<InlineData(4)>]
-[<InlineData(69)>]
-let ``待たせずに済ませた切り替えは、ふつうに書いたのと同じ状態になり、画の並びを変えない`` (mapper: int) =
+let private sameSwitchesOn (mapper: int) (submapper: int) (pick: Random -> int) =
     let rng = Random mapper
-    let quick = prgBus mapper
-    let slow = prgBus mapper
+    let quick = boardBus mapper submapper
+    let slow = boardBus mapper submapper
     let mutable quiet = 0
 
     let mapper (bus: BusState) = SaveState.mapperToDto bus.MapperLive
 
     for step in 1..3000 do
-        let address = uint16 (0x8000 + rng.Next 4 * 0x2000 + rng.Next 2)
+        let address = uint16 (0x8000 + pick rng)
 
         let value =
             if rng.Next 4 = 0 then
@@ -302,6 +311,239 @@ let ``待たせずに済ませた切り替えは、ふつうに書いたのと�
             Assert.Equal<int[]>(Mapper.prgMap quick.MapperLive quick.CartridgeLive, quick.PrgMap)
 
     Assert.InRange(quiet, 100, 3000)
+
+let private sameSwitches (mapper: int) (pick: Random -> int) = sameSwitchesOn mapper 0 pick
+
+[<Theory>]
+[<InlineData(1)>]
+[<InlineData(155)>]
+[<InlineData(2)>]
+[<InlineData(94)>]
+[<InlineData(4)>]
+[<InlineData(69)>]
+let ``待たせずに済ませた切り替えは、ふつうに書いたのと同じ状態になり、画の並びを変えない`` (mapper: int) =
+    sameSwitches mapper (fun rng -> rng.Next 4 * 0x2000 + rng.Next 2)
+
+[<Theory>]
+[<InlineData(4)>]
+[<InlineData(19)>]
+[<InlineData(24)>]
+[<InlineData(26)>]
+[<InlineData(68)>]
+[<InlineData(69)>]
+let ``どの番地へ書いても、待たせずに済ませた切り替えは、ふつうに書いたのと同じ状態になる`` (mapper: int) =
+    sameSwitches mapper (fun rng -> rng.Next 16 * 0x800 + rng.Next 4)
+
+let private konamiLows =
+    [| 0x00
+       0x01
+       0x02
+       0x03
+       0x04
+       0x06
+       0x08
+       0x0C
+       0x10
+       0x20
+       0x30
+       0x40
+       0x80
+       0xC0 |]
+
+let private konamiAddress (rng: Random) =
+    0x8000 + rng.Next 8 * 0x1000 + konamiLows.[rng.Next konamiLows.Length]
+
+[<Theory>]
+[<InlineData(9, 0)>]
+[<InlineData(10, 0)>]
+[<InlineData(21, 0)>]
+[<InlineData(21, 1)>]
+[<InlineData(21, 2)>]
+[<InlineData(22, 0)>]
+[<InlineData(23, 0)>]
+[<InlineData(23, 1)>]
+[<InlineData(23, 2)>]
+[<InlineData(23, 3)>]
+[<InlineData(25, 0)>]
+[<InlineData(25, 1)>]
+[<InlineData(25, 2)>]
+[<InlineData(25, 3)>]
+[<InlineData(73, 0)>]
+[<InlineData(75, 0)>]
+[<InlineData(85, 0)>]
+let ``VRC と MMC2・MMC4 のどの番地へ書いても、待たせずに済ませた切り替えは、ふつうに書いたのと同じ状態になる`` (mapper: int, submapper: int) =
+    sameSwitchesOn mapper submapper (fun rng -> konamiAddress rng - 0x8000)
+
+[<Theory>]
+[<InlineData(9, 0, 0xA000, 0x01, 0x02)>]
+[<InlineData(10, 0, 0xA000, 0x01, 0x02)>]
+[<InlineData(22, 0, 0x8000, 0x01, 0x02)>]
+[<InlineData(22, 0, 0xA000, 0x01, 0x02)>]
+[<InlineData(23, 1, 0x8000, 0x01, 0x02)>]
+[<InlineData(23, 1, 0xA000, 0x01, 0x02)>]
+[<InlineData(23, 1, 0x9002, 0x00, 0x02)>]
+[<InlineData(73, 0, 0xF000, 0x01, 0x02)>]
+[<InlineData(75, 0, 0x8000, 0x01, 0x02)>]
+[<InlineData(75, 0, 0xA000, 0x01, 0x02)>]
+[<InlineData(75, 0, 0xC000, 0x01, 0x02)>]
+[<InlineData(85, 0, 0x8000, 0x01, 0x02)>]
+[<InlineData(85, 0, 0x8010, 0x01, 0x02)>]
+[<InlineData(85, 0, 0x9000, 0x01, 0x02)>]
+let ``VRC と MMC2・MMC4 のプログラムのバンクは、待たせずに切り替える`` (mapper: int, submapper: int, address: int, first: int, other: int) =
+    let bus = boardBus mapper submapper
+
+    for value in [ first; first; other; first ] do
+        Assert.True(Bus.switchPrgOnly bus (uint16 address) (byte value))
+        Assert.Equal<int[]>(Mapper.prgMap bus.MapperLive bus.CartridgeLive, bus.PrgMap)
+
+[<Theory>]
+[<InlineData(22, 0, 0x9000, 0x01, 0x00)>]
+[<InlineData(22, 0, 0xB000, 0x01, 0x02)>]
+[<InlineData(22, 0, 0xE003, 0x01, 0x02)>]
+[<InlineData(23, 1, 0x9000, 0x02, 0x03)>]
+[<InlineData(23, 1, 0x9002, 0x01, 0x00)>]
+[<InlineData(23, 1, 0x9002, 0x01, 0x02)>]
+[<InlineData(23, 1, 0xB000, 0x01, 0x02)>]
+[<InlineData(23, 1, 0xB001, 0x01, 0x11)>]
+[<InlineData(23, 1, 0xE003, 0x01, 0x02)>]
+[<InlineData(85, 0, 0xA000, 0x01, 0x81)>]
+[<InlineData(85, 0, 0xD010, 0x01, 0x02)>]
+let ``VRC の絵のバンク・向き・カセットの RAM は、前と同じ値を書き直したときだけ待たせずに済ませる``
+    (mapper: int, submapper: int, address: int, first: int, other: int)
+    =
+    let bus = boardBus mapper submapper
+    Bus.write bus (uint16 address) (byte first) |> ignore
+    Assert.True(Bus.switchPrgOnly bus (uint16 address) (byte first))
+    Assert.False(Bus.switchPrgOnly bus (uint16 address) (byte other))
+
+[<Theory>]
+[<InlineData(9, 0xB000)>]
+[<InlineData(9, 0xF000)>]
+[<InlineData(10, 0xB000)>]
+[<InlineData(10, 0xF000)>]
+[<InlineData(21, 0xF000)>]
+[<InlineData(23, 0xF000)>]
+[<InlineData(25, 0xF000)>]
+[<InlineData(73, 0x8000)>]
+[<InlineData(73, 0xC000)>]
+[<InlineData(73, 0xD000)>]
+[<InlineData(75, 0x9000)>]
+[<InlineData(75, 0xE000)>]
+[<InlineData(75, 0xF000)>]
+[<InlineData(85, 0x9010)>]
+[<InlineData(85, 0x9030)>]
+[<InlineData(85, 0xE000)>]
+[<InlineData(85, 0xE010)>]
+[<InlineData(85, 0xF000)>]
+[<InlineData(85, 0xF010)>]
+let ``割り込みと音源のレジスタは、同じ値を書き直しても画と音を待つ`` (mapper: int, address: int) =
+    let bus = prgBus mapper
+
+    for value in [ 0x01uy; 0x01uy; 0x02uy ] do
+        Assert.False(Bus.switchPrgOnly bus (uint16 address) value)
+        Bus.write bus (uint16 address) value |> ignore
+
+let private konamiRom (seed: int) (mapper: int) (submapper: int) (acks: int list) : byte[] =
+    let rng = Random(seed * 1000 + mapper)
+    let prg = Array.zeroCreate<byte> 0x20000
+    rng.NextBytes prg
+    let mutable at = 0
+
+    let emit (code: int list) =
+        for b in code do
+            prg.[0x1E000 + at] <- byte b
+            at <- at + 1
+
+    let store (value: int) (address: int) =
+        emit [ 0xA9; value; 0x8D; address &&& 0xFF; address >>> 8 ]
+
+    store 0x90 0x2000
+    store 0x1E 0x2001
+    store 0x40 0x4017
+    emit [ 0x58 ]
+    let top = 0xE000 + at
+    let mutable last = 0
+
+    while at < 0x1C00 do
+        match rng.Next 8 with
+        | 0 -> emit [ 0xAD; rng.Next 256; 0x80 + rng.Next 0x60; 0x8D; rng.Next 256; 0x03 ]
+        | 1 -> emit [ 0xAD; rng.Next 256; 0x60; 0x8D; rng.Next 256; 0x04 ]
+        | 2 -> emit [ 0xE6; 0x20; 0xA5; 0x20; 0x8D; rng.Next 256; 0x60 ]
+        | _ ->
+            let address = konamiAddress rng
+
+            if rng.Next 3 > 0 then
+                last <- rng.Next 256
+
+            store last address
+
+            if rng.Next 3 = 0 then
+                emit [ 0x8D; address &&& 0xFF; address >>> 8 ]
+
+    emit [ 0x4C; top &&& 0xFF; top >>> 8 ]
+    let handler = 0xE000 + at
+    emit [ 0x48 ]
+
+    for address in acks do
+        store 0 address
+
+    emit [ 0xE6; 0x22; 0x68; 0x40 ]
+
+    [ handler; 0xE000; handler ]
+    |> List.iteri (fun i target ->
+        prg.[0x1FFFA + i * 2] <- byte target
+        prg.[0x1FFFB + i * 2] <- byte (target >>> 8))
+
+    let chr = Array.zeroCreate<byte> 0x20000
+    rng.NextBytes chr
+    let header = Array.zeroCreate<byte> 16
+    [| 0x4Euy; 0x45uy; 0x53uy; 0x1Auy; 8uy; 16uy; 2uy |].CopyTo(header, 0)
+    withBoard mapper submapper (Array.concat [ header; prg; chr ])
+
+[<Theory>]
+[<InlineData(9, 0, 0, 0)>]
+[<InlineData(10, 0, 0, 0)>]
+[<InlineData(21, 1, 0xF004, 0xF006)>]
+[<InlineData(21, 2, 0xF080, 0xF0C0)>]
+[<InlineData(22, 0, 0, 0)>]
+[<InlineData(23, 1, 0xF002, 0xF003)>]
+[<InlineData(23, 2, 0xF008, 0xF00C)>]
+[<InlineData(23, 3, 0, 0)>]
+[<InlineData(25, 1, 0xF001, 0xF003)>]
+[<InlineData(25, 2, 0xF004, 0xF00C)>]
+[<InlineData(25, 3, 0, 0)>]
+[<InlineData(73, 0, 0xC000, 0xD000)>]
+[<InlineData(75, 0, 0, 0)>]
+[<InlineData(85, 0, 0xF000, 0xF010)>]
+let ``VRC と MMC2・MMC4 のでたらめな切り替えをまとめて回しても、1 命令ずつ回したのとコマごとに同じ状態になる``
+    (mapper: int, submapper: int, control: int, ack: int)
+    =
+    let seen = Array.zeroCreate<int> 256
+    let acks = if control = 0 then [] else [ control; ack ]
+
+    for seed in 1..4 do
+        let name = $"mapper={mapper}.{submapper} seed={seed}"
+        Assert.Equal(6, compareBytes seen name (konamiRom seed mapper submapper acks) (seed % 2 = 0) 6)
+
+    Assert.True(seen.[0x8D] > 10000 && seen.[0x40] >= 20, $"STA {seen.[0x8D]}、RTI {seen.[0x40]}")
+
+[<Theory>]
+[<InlineData(4, 0x8000, 0x05, 0x8001, 0x11, 0x12)>]
+[<InlineData(69, 0x8000, 0x07, 0xA000, 0x11, 0x12)>]
+let ``絵のバンクは、前と同じ値を書き直したときだけ待たせずに済ませる`` (mapper: int, select: int, slot: int, data: int, first: int, other: int) =
+    let bus = prgBus mapper
+    Bus.write bus (uint16 select) (byte slot) |> ignore
+    Bus.write bus (uint16 data) (byte first) |> ignore
+    Assert.True(Bus.switchPrgOnly bus (uint16 data) (byte first))
+    Assert.False(Bus.switchPrgOnly bus (uint16 data) (byte other))
+
+[<Theory>]
+[<InlineData(19, 0xE000, 0x01, 0x41)>]
+[<InlineData(68, 0xF000, 0x01, 0x11)>]
+let ``プログラムのバンクのほかも変わる書き込みは、画と音を待つ`` (mapper: int, address: int, first: int, other: int) =
+    let bus = prgBus mapper
+    Assert.True(Bus.switchPrgOnly bus (uint16 address) (byte first))
+    Assert.False(Bus.switchPrgOnly bus (uint16 address) (byte other))
 
 let private runSteps (seen: int[]) (name: string) (bytes: byte[]) (limit: int) =
     let m =
@@ -947,6 +1189,32 @@ let private cartRamRom (seed: int) (mapper: int) (ram32: bool) : byte[] =
 
         i <- i + 1 + size
 
+    if mapper = 5 then
+        // 起動してすぐ、RAM を書けるようにする。奇数の種では、$8000・$A000・$C000 のどれかにも RAM を出す
+        let ramAt =
+            if seed % 2 = 0 then
+                0
+            else
+                1 + (seed + (if ram32 then 4 else 0)) % 7
+
+        let windows =
+            if ramAt = 0 then
+                [ 0, 0x00 ]
+            else
+                (3, 0x00)
+                :: [ for w in 0..2 ->
+                         (if ramAt &&& (1 <<< w) <> 0 then
+                              w + seed
+                          else
+                              0x80 + 2 * w + seed),
+                         0x14 + w ]
+
+        let opening =
+            [| for value, low in windows @ [ 2, 0x02; 1, 0x03; seed, 0x13 ] do
+                   yield! [| 0xA9uy; byte value; 0x8Duy; byte low; 0x51uy |] |]
+
+        Array.blit opening 0 bytes (16 + 7 * 0x4000 + 0x2101) opening.Length
+
     if ram32 then
         bytes.[7] <- bytes.[7] ||| 0x08uy
         bytes.[10] <- 9uy
@@ -962,7 +1230,7 @@ let ``カセットの RAM を読み書きするプログラムも、1 命令ず�
     let seen = Array.zeroCreate<int> 256
     let mutable frames = 0
 
-    for mapper in [ 0; 1; 4; 118; 155; 5; 69 ] do
+    for mapper in [ 0; 1; 4; 118; 155; 5; 69; 10; 18; 19; 21; 23; 24; 25; 26; 68; 73; 85 ] do
         for ram32 in [ false; true ] do
             for seed in 1..8 do
                 let name = $"seed={seed} mapper={mapper} ram32={ram32}"
@@ -1028,7 +1296,21 @@ let private cartRamCodes =
       "STX abs", [| 0x8Euy; 0x23uy; 0x61uy |]
       "STA (zp),Y", [| 0x91uy; 0x20uy |]
       "STA abs,Y", [| 0x99uy; 0xDCuy; 0x60uy |]
-      "STA abs,X", [| 0x9Duy; 0xF2uy; 0x60uy |] ]
+      "STA abs,X", [| 0x9Duy; 0xF2uy; 0x60uy |]
+      "ASL abs", [| 0x0Euy; 0x23uy; 0x61uy |]
+      "ASL abs,X", [| 0x1Euy; 0xF2uy; 0x60uy |]
+      "ROL abs", [| 0x2Euy; 0x23uy; 0x61uy |]
+      "ROL abs,X", [| 0x3Euy; 0xF2uy; 0x60uy |]
+      "LSR abs", [| 0x4Euy; 0x23uy; 0x61uy |]
+      "LSR abs,X", [| 0x5Euy; 0xF2uy; 0x60uy |]
+      "ROR abs", [| 0x6Euy; 0x23uy; 0x61uy |]
+      "ROR abs,X", [| 0x7Euy; 0xF2uy; 0x60uy |]
+      "DEC abs", [| 0xCEuy; 0x23uy; 0x61uy |]
+      "DEC abs,X", [| 0xDEuy; 0xF2uy; 0x60uy |]
+      "INC abs", [| 0xEEuy; 0x23uy; 0x61uy |]
+      "INC abs,X", [| 0xFEuy; 0xF2uy; 0x60uy |] ]
+
+let private writes = set [ "ST"; "AS"; "RO"; "LS"; "DE"; "IN" ]
 
 let private mmc1 control chr0 chr1 prgBank : Mapper.Mapper1.State =
     { Mapper.Mapper1.initial with
@@ -1036,6 +1318,53 @@ let private mmc1 control chr0 chr1 prgBank : Mapper.Mapper1.State =
         ChrBank0 = chr0
         ChrBank1 = chr1
         PrgBank = prgBank }
+
+let private boards =
+    [ "MMC4", 10, None, [], true
+      "MMC5 バンク 0", 5, None, [ 0x5100, 0; 0x5102, 2; 0x5103, 1 ], true
+      "MMC5 バンク 3", 5, None, [ 0x5100, 0; 0x5102, 2; 0x5103, 1; 0x5113, 3 ], true
+      "MMC5 バンク 6", 5, None, [ 0x5100, 0; 0x5102, 2; 0x5103, 1; 0x5113, 6 ], true
+      "MMC5 $5102 だけ", 5, None, [ 0x5100, 0; 0x5102, 2 ], false
+      "MMC5 $5103 だけ", 5, None, [ 0x5100, 0; 0x5103, 1 ], false
+      "SS88006", 18, None, [], true
+      "ナムコ 163", 19, None, [], true
+      "VRC3", 73, None, [], true
+      "VRC4 入", 21, Some 1, [ 0x9004, 0x01 ], true
+      "VRC4 切", 21, Some 1, [ 0x9004, 0x00 ], false
+      "VRC2 1 ビット", 23, Some 3, [], false
+      "VRC2 RAM", 25, Some 3, [], true
+      "VRC6 入", 24, None, [ 0xB003, 0x80 ], true
+      "VRC6 切", 24, None, [ 0xB003, 0x00 ], false
+      "VRC7 入", 85, None, [ 0xE000, 0x80 ], true
+      "VRC7 切", 85, None, [ 0xE000, 0x00 ], false
+      "サンソフト 4 入", 68, None, [ 0xF000, 0x10 ], true
+      "サンソフト 4 切", 68, None, [ 0xF000, 0x00 ], false
+      "FME-7 RAM", 69, None, [ 0x8000, 0x08; 0xA000, 0xC0 ], true
+      "FME-7 切", 69, None, [ 0x8000, 0x08; 0xA000, 0x40 ], false
+      "FME-7 ROM", 69, None, [ 0x8000, 0x08; 0xA000, 0x01 ], false ]
+
+let private boardState (mapper: int) (submapper: int option) (writes: (int * int) list) =
+    let cart: Cartridge.Cartridge =
+        { Header =
+            { Mapper = mapper
+              PrgBanks = 2
+              ChrBanks = 1
+              Mirror = Ppu.Horizontal
+              HasBattery = false
+              HasTrainer = false
+              Submapper = submapper }
+          PrgRom = Array.zeroCreate 0x8000
+          ChrRom = Array.zeroCreate 0x2000
+          PrgRam = Array.zeroCreate 0x2000 }
+
+    let first = (Mapper.Mapper.create cart).Value
+
+    let write s (a, v) =
+        match s with
+        | Mapper.Mmc5 _ -> Mapper.Mapper.applyMmc5RegWrite s false (uint16 a) (byte v)
+        | _ -> Mapper.Mapper.cpuWrite s cart (uint16 a) (byte v)
+
+    first, List.fold write first writes
 
 [<Fact>]
 let ``カセットの RAM の読み書きは、どのマッパーの状態でも 1 命令ずつ回したのと同じになる`` () =
@@ -1049,13 +1378,25 @@ let ``カセットの RAM の読み書きは、どのマッパーの状態でも
                           let name = $"%02X{control} %02X{chr0} %02X{chr1} %02X{prgBank}"
                           yield $"MMC1 {name}", Mapper.Mmc1 Mapper.Mapper1.initial, Mapper.Mmc1 s
                           yield $"MMC1A {name}", Mapper.Mmc1a Mapper.Mapper1.initial, Mapper.Mmc1a s
-          yield "UxROM", Mapper.Uxrom Mapper.Mapper2.initial, Mapper.Uxrom Mapper.Mapper2.initial ]
+          yield "UxROM", Mapper.Uxrom Mapper.Mapper2.initial, Mapper.Uxrom Mapper.Mapper2.initial
+          for name, mapper, submapper, writes, _ in boards do
+              let before, after = boardState mapper submapper writes
+              yield name, before, after ]
+
+    let withRam =
+        boards
+        |> List.choose (fun (name, _, _, _, ram) -> if ram then Some name else None)
+        |> set
 
     let mutable quick = 0
     let mutable refused = 0
 
     for stateName, before, after in states do
-        for ramSize in [ 0; 0x800; 0x2000; 0x8000 ] do
+        let ramSizes =
+            [ 0; 0x800; 0x2000; 0x8000 ]
+            |> List.filter (fun size -> size >= 0x2000 || not (stateName.StartsWith "FME-7"))
+
+        for ramSize in ramSizes do
             for chrRom in [ 0; 0x2000 ] do
                 for codeName, code in cartRamCodes do
                     let load () =
@@ -1084,7 +1425,7 @@ let ``カセットの RAM の読み書きは、どのマッパーの状態でも
                         Assert.Equal($"{name}: {show slow}", $"{name}: {show fast}")
                         Assert.Equal<byte[]>(slow.Bus.CartridgeLive.PrgRam, fast.Bus.CartridgeLive.PrgRam)
 
-                        if codeName.StartsWith "ST" then
+                        if writes.Contains codeName[..1] then
                             Assert.True(fast.Bus.IdleTaint > taint, $"{name}: 書いたのに見張りに伝わらない")
                     else
                         refused <- refused + 1
@@ -1094,8 +1435,231 @@ let ``カセットの RAM の読み書きは、どのマッパーの状態でも
                             match after with
                             | Mapper.Nrom
                             | Mapper.Mmc1a _ -> codeName <> "LDA abs $5FF0" && ramSize >= 0x2000
-                            | _ -> false
+                            | _ -> withRam.Contains stateName && codeName <> "LDA abs $5FF0" && ramSize >= 0x2000
 
                         Assert.False(simple, $"{name}: RAM があるのに降りた")
 
     Assert.True(quick > 1000 && refused > 1000, $"速い道 {quick}、降りた {refused}")
+
+[<Fact>]
+let ``MMC5 が $8000 からに RAM を出していても、ROM の窓の命令は 1 命令ずつ回したのと同じになる`` () =
+    let codes =
+        [ "LDA abs", (fun hi -> [| 0xADuy; 0x23uy; hi |]), true
+          "LDA abs,X", (fun hi -> [| 0xBDuy; 0xF2uy; hi - 1uy |]), true
+          "LDA (zp),Y", (fun _ -> [| 0xB1uy; 0x40uy |]), true
+          "JMP (ind)", (fun hi -> [| 0x6Cuy; 0x40uy; hi |]), true
+          "STA abs", (fun hi -> [| 0x8Duy; 0x23uy; hi |]), false
+          "INC abs", (fun hi -> [| 0xEEuy; 0x23uy; hi |]), false ]
+
+    let mutable quick = 0
+    let mutable refused = 0
+
+    for ramAt in 0..7 do
+        for hi in [ 0x80uy; 0xA0uy; 0xC0uy; 0xE0uy ] do
+            for pcWindow in 0..3 do
+                for ramSize in [ 0x2000; 0x8000 ] do
+                    for codeName, code, reads in codes do
+                        let load () =
+                            let before =
+                                Mapper.Mmc5(Mapper.Mapper5.initial, Mapper.Mmc5Runtime(), Mapper.Mmc5Irq())
+
+                            let ctx = cartRamBus before ramSize 0x2000 (code hi)
+                            let bytes = ctx.Bus.CartridgeLive.PrgRom
+
+                            for i in 0x1000 .. bytes.Length - 1 do
+                                if i &&& 0x3FFF >= 0x10 then
+                                    bytes.[i] <- byte (i * 5 + i / 0x2000)
+
+                            ctx.Bus.Ram.[0x40] <- 0xDCuy
+                            ctx.Bus.Ram.[0x41] <- hi - 1uy
+
+                            let write s (a, v) =
+                                Mapper.Mapper.applyMmc5RegWrite s false (uint16 a) (byte v)
+
+                            ctx.Bus.Mapper <-
+                                List.fold
+                                    write
+                                    before
+                                    [ 0x5102, 2
+                                      0x5103, 1
+                                      for w in 0..3 do
+                                          0x5114 + w,
+                                          (if ramAt &&& (1 <<< w) <> 0 && w < 3 then
+                                               w + 1
+                                           else
+                                               0x80 + (if w = pcWindow then 0 else 1 + w % 3)) ]
+
+                            Bus.readValue ctx.Bus 0xE000us |> ignore
+                            ctx.Cpu.PC <- uint16 (0x8000 + pcWindow * 0x2000)
+                            ctx.Bus.Lag <- 0
+                            ctx.Bus.LagLimit <- 1000
+                            ctx
+
+                        let show (ctx: CpuStepContext) =
+                            let c = ctx.Cpu
+                            $"A={c.A} P={c.P} PC={c.PC} cycles={c.Cycles} op={ctx.LastOpcode}"
+
+                        let name = $"ram={ramAt} 宛先=%02X{hi}xx PC の窓={pcWindow} {ramSize:X} {codeName}"
+                        let fast = load ()
+                        let steps = QuietCpu.run fast fast.Bus 0 1
+                        let onRam (w: int) = w < 3 && ramAt &&& (1 <<< w) <> 0
+                        let target = (int hi - 0x80) / 0x20
+
+                        if steps = 1 then
+                            quick <- quick + 1
+                            Assert.False(onRam pcWindow, name)
+                            let slow = load ()
+                            Assert.True((Cpu.stepContext slow = ValueNone), name)
+                            Assert.Equal($"{name}: {show slow}", $"{name}: {show fast}")
+                        else
+                            refused <- refused + 1
+                            let mustRun = reads && not (onRam pcWindow) && codeName = "LDA abs"
+                            Assert.False(mustRun, $"{name}: ROM の窓なのに降りた")
+                            Assert.False((codeName = "JMP (ind)" && not (onRam pcWindow) && target = 3), name)
+
+    Assert.True(quick > 300 && refused > 300, $"速い道 {quick}、降りた {refused}")
+
+[<Fact>]
+let ``MMC5 が $8000 からに RAM を出しているとき、RAM の窓へ飛んだら速い道は止まる`` () =
+    for ramAt in 1..7 do
+        for target in 0..2 do
+            for codeName, op in [ "JMP", 0x4Cuy; "JSR", 0x20uy ] do
+                let before =
+                    Mapper.Mmc5(Mapper.Mapper5.initial, Mapper.Mmc5Runtime(), Mapper.Mmc5Irq())
+
+                let address = 0x8010 + target * 0x2000
+                let ctx = cartRamBus before 0x8000 0x2000 [| op; 0x10uy; byte (address >>> 8) |]
+                Array.fill ctx.Bus.CartridgeLive.PrgRom 0x2000 0x2000 0xEAuy
+                let onRam w = ramAt &&& (1 <<< w) <> 0
+
+                let write s (a, v) =
+                    Mapper.Mapper.applyMmc5RegWrite s false (uint16 a) (byte v)
+
+                ctx.Bus.Mapper <-
+                    List.fold
+                        write
+                        before
+                        [ 0x5102, 2
+                          0x5103, 1
+                          for w in 0..2 do
+                              0x5114 + w, (if onRam w then w else 0x81)
+                          0x5117, 0x80 ]
+
+                Bus.readValue ctx.Bus 0xE000us |> ignore
+                ctx.Cpu.PC <- 0xE000us
+                ctx.Bus.Lag <- 0
+                ctx.Bus.LagLimit <- 1000
+                let steps = QuietCpu.run ctx ctx.Bus 0 4
+                let expected = if onRam target then (1, address) else (4, address + 3)
+                let name = $"ram={ramAt} {codeName} ${address:X4}"
+                Assert.Equal($"{name}: {expected}", $"{name}: {(steps, int ctx.Cpu.PC)}")
+
+[<Fact>]
+let ``カセットに RAM が無い MMC5 で RAM の窓へ入っても、次の命令は 1 命令ずつ回したのと同じになる`` () =
+    let entries =
+        [ "JMP", 0xE000, [| 0x4Cuy; 0x10uy; 0xA0uy |]
+          "JSR", 0xE000, [| 0x20uy; 0x10uy; 0xA0uy |]
+          "LDA で窓の境目を越える", 0x9FFD, [| 0xADuy; 0x00uy; 0x00uy |] ]
+
+    for codeName, entry, code in entries do
+        for left in [ 0x00uy; 0xEAuy; 0xA9uy ] do
+            let load () =
+                let before =
+                    Mapper.Mmc5(Mapper.Mapper5.initial, Mapper.Mmc5Runtime(), Mapper.Mmc5Irq())
+
+                let ctx = cartRamBus before 0 0x2000 code
+                Array.blit code 0 ctx.Bus.CartridgeLive.PrgRom 0x3FFD code.Length
+
+                let write s (a, v) =
+                    Mapper.Mapper.applyMmc5RegWrite s false (uint16 a) (byte v)
+
+                ctx.Bus.Mapper <- List.fold write before [ 0x5114, 0x81; 0x5115, 0; 0x5116, 0x81; 0x5117, 0x80 ]
+
+                Bus.readValue ctx.Bus 0xE000us |> ignore
+                ctx.Cpu.PC <- uint16 entry
+                ctx.Bus.Ram.[0] <- 0xE8uy
+                ctx.Bus.DataBus <- left
+                ctx.Bus.Lag <- 0
+                ctx.Bus.LagLimit <- 1000
+                ctx
+
+            let step ctx =
+                Assert.True((Cpu.stepContext ctx = ValueNone))
+
+            let show (ctx: CpuStepContext) =
+                let c = ctx.Cpu
+                $"{codeName} {left}: A={c.A} X={c.X} P={c.P} PC={c.PC} SP={c.SP} op={ctx.LastOpcode} bus={ctx.Bus.DataBus}"
+
+            let fast = load ()
+            let slow = load ()
+
+            if QuietCpu.run fast fast.Bus 0 1 = 0 then
+                step fast
+
+            step fast
+            step slow
+            step slow
+            Assert.Equal(show slow, show fast)
+
+let private latchRom (seed: int) (mapper: int) (between: int) : byte[] =
+    let rng = Random(seed * 100 + mapper)
+    let prg = Array.create<byte> 0x20000 0xEAuy
+    let mutable at = 0
+
+    let store (value: int) (address: int) =
+        for b in [ 0xA9; value; 0x8D; address &&& 0xFF; address >>> 8 ] do
+            prg.[0x1E000 + at] <- byte b
+            at <- at + 1
+
+    store 0x20 0x2006
+    store 0x00 0x2006
+
+    for _ in 1..256 do
+        store ([| 0xFD; 0xFE; rng.Next 256; rng.Next 256 |].[rng.Next 4]) 0x2007
+
+    store 0x3F 0x2006
+    store 0x00 0x2006
+
+    for color in 0..15 do
+        store (color * 3 + 1) 0x2007
+
+    store 0x00 0x2006
+    store 0x00 0x2006
+    store 0x10 0x2000
+    store 0x0A 0x2001
+    let top = 0xE000 + at
+
+    while at < 0x1E00 do
+        store 0 between
+        store (rng.Next 32) (0xD000 + rng.Next 2 * 0x1000)
+
+    prg.[0x1E000 + at .. 0x1E002 + at] <- [| 0x4Cuy; byte top; byte (top >>> 8) |]
+    prg.[0x1FFFC..0x1FFFD] <- [| 0x00uy; 0xE0uy |]
+    let chr = Array.zeroCreate<byte> 0x20000
+    rng.NextBytes chr
+    let header = Array.zeroCreate<byte> 16
+    [| 0x4Euy; 0x45uy; 0x53uy; 0x1Auy; 8uy; 16uy; byte (mapper <<< 4) |].CopyTo(header, 0)
+    Array.concat [ header; prg; chr ]
+
+[<Theory>]
+[<InlineData(9)>]
+[<InlineData(10)>]
+let ``絵のバンクを書く前に取ったタイルは、書いたあとのバンクの絵にならない`` (mapper: int) =
+    let pictures (rom: byte[]) =
+        match NesEmulator.LoadRomBytes rom with
+        | Ok emu ->
+            [ for _ in 1..4 do
+                  (emu :> IEmulator).RunFrame()
+                  Array.copy (emu :> IEmulator).FrameBuffer ]
+        | Error e -> failwith $"{e}"
+
+    for seed in 1..10 do
+        let often = pictures (latchRom seed mapper 0xA000)
+        let rarely = pictures (latchRom seed mapper 0x0300)
+        Assert.True(Array.distinct often.[3] |> Array.length = 4, $"seed={seed}: 画に 4 色が出ていない")
+
+        for frame in 0..3 do
+            let wrong =
+                Array.fold2 (fun n a b -> if a = b then n else n + 1) 0 often.[frame] rarely.[frame]
+
+            Assert.True((wrong = 0), $"mapper={mapper} seed={seed}: {frame} フレーム目が {wrong} 画素違う")

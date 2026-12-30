@@ -626,7 +626,10 @@ node tools/fable-parity/build/TraceFrames.js samples/test-roms/nestest.nes 60 fr
 
 `src/FsNes.Libretro.FSharp` を NativeAOT で publish すると、RetroArch で使えるコアができる。
 
-![RetroArch の上で、FsNes.Core のコアがゲームを動かしている画面](docs/images/retroarch-game.png)
+<p>
+  <img src="docs/images/retroarch-game.png" width="38%" alt="RetroArch の上で、FsNes.Core のコアがゲームを動かしている画面">
+  <img src="docs/images/retroarch-core-info.png" width="48%" alt="RetroArch のコア情報の画面。コアバージョン 1.0.0、ライセンス MIT">
+</p>
 
 Linux（x64）:
 
@@ -648,8 +651,6 @@ dotnet publish src/FsNes.Libretro.FSharp -r win-x64 -c Release -p:PublishAot=tru
 
 - `bin/Release/net11.0/<rid>/publish/fsnes_core_libretro.so`（Windows は `.dll`）を RetroArch の `cores/` へ
 - `src/FsNes.Libretro.FSharp/fsnes_core_libretro.info` を RetroArch の `info/` へ（`cores/` に置くとコアの名前が Unknown になる）
-
-![RetroArch のコア情報の画面。コアバージョン 1.0.0、ライセンス MIT](docs/images/retroarch-core-info.png)
 
 ## ビルドとテスト
 

@@ -649,16 +649,18 @@ module Apu =
                 state.SumCycles <- state.SumCycles + ends.[i] - from
                 writeSample state expansionLevel
                 from <- ends.[i]
+                bins.[i] <- 0
+                steps.[i] <- 0
         else
             let pcm = state.PcmBuffer
             let mutable write = state.PcmWrite
             let mutable held = state.SumCycles
 
-            for i in 0 .. count - 1 do
-                let edge = FsNes.Core.FastArray.itemUnchecked i ends
-                let cycles = held + edge - from
-                let sum = FsNes.Core.FastArray.itemUnchecked i bins + level * (edge - from)
-                level <- level + FsNes.Core.FastArray.itemUnchecked i steps
+            if count > 0 then
+                let edge = FsNes.Core.FastArray.itemUnchecked 0 ends
+                let cycles = held + edge
+                let sum = FsNes.Core.FastArray.itemUnchecked 0 bins + level * edge
+                level <- level + FsNes.Core.FastArray.itemUnchecked 0 steps
 
                 let pcmLevel =
                     if cycles = ShortSample then float sum * shortScale
@@ -670,6 +672,18 @@ module Apu =
                 held <- 0
                 from <- edge
 
+            for i in 1 .. count - 1 do
+                let edge = FsNes.Core.FastArray.itemUnchecked i ends
+                let cycles = edge - from
+                let sum = FsNes.Core.FastArray.itemUnchecked i bins + level * cycles
+                level <- level + FsNes.Core.FastArray.itemUnchecked i steps
+                FsNes.Core.FastArray.setUnchecked i 0 bins
+                FsNes.Core.FastArray.setUnchecked i 0 steps
+                let scale = if cycles = ShortSample then shortScale else longScale
+                FsNes.Core.FastArray.setUnchecked write (Mixer.pcmSample sum scale) pcm
+                write <- (write + 1) &&& (AudioBuffer.Capacity - 1)
+                from <- edge
+
             state.PcmWrite <- write
             state.PcmCount <- min AudioBuffer.Capacity (state.PcmCount + count)
             state.SumCycles <- held
@@ -677,6 +691,8 @@ module Apu =
         let rest = FsNes.Core.FastArray.itemUnchecked count ends - from
         state.SumMix <- FsNes.Core.FastArray.itemUnchecked count bins + level * rest
         state.SumCycles <- state.SumCycles + rest
+        FsNes.Core.FastArray.setUnchecked count 0 bins
+        FsNes.Core.FastArray.setUnchecked count 0 steps
 
     let private advanceSpan (state: ApuState) (cycles: int) (expansionLevel: int) : int =
         let count = planBins state cycles
@@ -685,10 +701,6 @@ module Apu =
         let k = FsNes.Core.FastArray.itemUnchecked count state.SampleEnds
         FsNes.Core.FastArray.setUnchecked 0 state.SumMix bins
         FsNes.Core.FastArray.setUnchecked 0 0 steps
-
-        for i in 1..count do
-            FsNes.Core.FastArray.setUnchecked i 0 bins
-            FsNes.Core.FastArray.setUnchecked i 0 steps
 
         let lead = if state.EvenCycle then 0 else 1
         let apuClocks = (k + lead) / 2

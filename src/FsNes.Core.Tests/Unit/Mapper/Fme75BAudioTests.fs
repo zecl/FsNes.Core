@@ -419,3 +419,76 @@ let ``Advance: まとめて進めた結果が、1 サイクルずつ回した結
             a.TickCpuCycle()
             b.TickCpuCycle()
             Assert.Equal($"#{trial} +{i} {a.Level}", $"#{trial} +{i} {b.Level}")
+
+[<Fact>]
+let ``AdvanceThrough: 印の時刻ごとの音量と進んだあとの状態が、1 サイクルずつ回した結果と同じ`` () =
+    let rnd = System.Random(6969)
+
+    let small () =
+        match rnd.Next 3 with
+        | 0 -> rnd.Next 3
+        | 1 -> rnd.Next 40
+        | _ -> rnd.Next 256
+
+    for trial in 1..600 do
+        let slow = Fme75BAudio()
+        let fast = Fme75BAudio()
+
+        let write reg value =
+            setReg slow reg value
+            setReg fast reg value
+
+        for chunk in 1..8 do
+            if chunk = 1 || rnd.Next 2 = 0 then
+                for reg in 0..5 do
+                    write reg (if reg % 2 = 0 then small () else rnd.Next 2)
+
+                write 6 (rnd.Next 32)
+                write 7 (rnd.Next 64)
+
+                for reg in 8..10 do
+                    write
+                        reg
+                        (match rnd.Next 4 with
+                         | 0 -> 0x10
+                         | 1 -> 0
+                         | _ -> rnd.Next 16)
+
+                write 11 (small ())
+                write 12 (if rnd.Next 4 = 0 then rnd.Next 4 else 0)
+
+                if rnd.Next 2 = 0 then
+                    write 13 (rnd.Next 16)
+
+            let cycles = 1 + rnd.Next(if rnd.Next 2 = 0 then 200 else 9000)
+            let gap = if rnd.Next 3 = 0 then 1 else 41
+            let from = rnd.Next 3
+            let marks = ResizeArray [ for i in 1..from -> -i ]
+            let mutable at = 1 + rnd.Next gap
+
+            while at <= cycles do
+                marks.Add at
+                at <- at + max 1 (gap - rnd.Next 2)
+
+            let upto = marks.Count
+            marks.Add 777
+            let expected = marks.ToArray()
+            let mutable i = from
+
+            for cycle in 1..cycles do
+                slow.TickCpuCycle()
+
+                if i < upto && marks.[i] = cycle then
+                    expected.[i] <- slow.Level * 7
+                    i <- i + 1
+
+            let actual = marks.ToArray()
+            fast.AdvanceThrough(cycles, 7, actual, from, upto)
+            Assert.Equal<int[]>(expected, actual)
+
+            Assert.Equal(
+                $"#{trial}.{chunk} n={cycles} {slow.Level} {slow.FullSnapshot()}",
+                $"#{trial}.{chunk} n={cycles} {fast.Level} {fast.FullSnapshot()}"
+            )
+
+            Assert.Equal<int[]>(slow.Wave(), fast.Wave())

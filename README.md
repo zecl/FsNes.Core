@@ -626,7 +626,10 @@ Inside `src/FsNes.Core`:
 
 Publishing `src/FsNes.Libretro.FSharp` with NativeAOT gives a core that RetroArch loads.
 
-![A game running on the FsNes.Core core in RetroArch](docs/images/retroarch-game.png)
+<p>
+  <img src="docs/images/retroarch-game.png" width="38%" alt="A game running on the FsNes.Core core in RetroArch">
+  <img src="docs/images/retroarch-core-info.png" width="48%" alt="RetroArch's core information screen: core version 1.0.0, license MIT">
+</p>
 
 Linux (x64):
 
@@ -648,8 +651,6 @@ Then:
 
 - copy `bin/Release/net11.0/<rid>/publish/fsnes_core_libretro.so` (`.dll` on Windows) into RetroArch's `cores/`
 - copy `src/FsNes.Libretro.FSharp/fsnes_core_libretro.info` into RetroArch's `info/` (not `cores/`, or the core shows up as Unknown)
-
-![RetroArch's core information screen: core version 1.0.0, license MIT](docs/images/retroarch-core-info.png)
 
 ## Build and test
 

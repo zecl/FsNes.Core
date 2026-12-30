@@ -17,9 +17,9 @@ module AudioBuffer =
         let result = Array.zeroCreate<int16> count
         let start = (write - count + Capacity) % Capacity
 
-        for i in 0 .. count - 1 do
-            FastArray.setUnchecked i (FastArray.itemUnchecked ((start + i) % Capacity) buffer) result
-
+        let head = min count (Capacity - start)
+        System.Array.Copy(buffer, start, result, 0, head)
+        System.Array.Copy(buffer, 0, result, head, count - head)
         result
 
     let tail (buffer: int16[]) (write: int) (n: int) : int16[] =

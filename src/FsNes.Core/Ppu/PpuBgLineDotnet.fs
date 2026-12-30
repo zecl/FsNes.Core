@@ -82,7 +82,9 @@ module PpuBgLine =
         (v: uint16)
         : int =
         if not bus.FastBgFetch then
-            if bus.FastLatchFetch then
+            if bus.FastExFetch then
+                int (bus.FetchExTiles(v, first, last, spreadBits, state.BgSrcColorBit, state.BgSrcPal))
+            elif bus.FastLatchFetch then
                 int (bus.FetchLatchedTiles(int bgBase, v, first, last, spreadBits, state.BgSrcColorBit, state.BgSrcPal))
             else
                 -1
@@ -104,6 +106,8 @@ module PpuBgLine =
     let internal fetchRow (state: PpuState) (bus: PpuBus) (bgBase: uint16) : int =
         if state.BgFetchTile = 0 && bus.FastBgFetch && not bus.CaptureLines then
             rowAt state bus (int bgBase) state.BgFetchV
+        elif state.BgFetchTile = 0 && bus.FastExFetch && not bus.CaptureLines then
+            bus.FetchExRow(state.BgFetchV, spreadBits, state.BgSrcColorBit, state.BgSrcPal)
         else
             -1
 

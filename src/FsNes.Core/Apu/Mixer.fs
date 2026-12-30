@@ -43,3 +43,10 @@ module Mixer =
         float levels / (LevelScale * float cycles)
 
     let pcmScale (cycles: int) : float = 32767.0 / (LevelScale * float cycles)
+
+    let inline pcmSample (sum: int) (scale: float) : int16 =
+#if FABLE_COMPILER
+        int16 (float sum * scale)
+#else
+        int16 (System.Double.ConvertToIntegerNative<int>(float sum * scale))
+#endif

@@ -48,6 +48,8 @@ type BusState =
       mutable IdleTaint: int
       mutable CartRamAt: int
       mutable CartRamFrom: int
+      mutable QuietMap: int[]
+      mutable QuietRomFrom: int
 #endif
       Tap: BusTap
       Cheats: CheatTable }
@@ -129,6 +131,8 @@ type BusState =
 #if !FABLE_COMPILER
         this.CartRamAt <- Mapper.plainPrgRamAt this.MapperLive this.CartridgeLive this.PpuBus.ChrRamSize
         this.CartRamFrom <- Mapper.plainPrgRamFrom this.CartRamAt
+        this.QuietMap <- Mapper.quietMap this.MapperLive this.CartridgeLive this.PrgMap
+        this.QuietRomFrom <- Mapper.quietRomFrom this.QuietMap
 #endif
 
     member this.Cartridge

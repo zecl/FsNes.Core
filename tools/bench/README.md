@@ -113,7 +113,7 @@ dotnet fsi tools/bench/ab.fsx main HEAD --cpu 2 --aot
 | 8 | 0.04 % | +12.3 % | 99.1 % |
 | 10 | 0.00 %（40000 回に 1 回） | +10.3 % | 99.4 % |
 
-この表は、いまより遅い版を `--preheat 0` で測ったもの。CI の門は `--preheat 10` で回し、その赤の割合は下の「門の温め」にある。`--preheat 0` だと計測中の JIT が `all_instrs` で 500 前後、`dmc` で 40〜50 残り、上の「数十を超える ROM の差は読まない」に当たる ROM を門が読んでいた。
+この表は、いまより遅い版を `--preheat 0` で測ったもの。CI の門は `--preheat 40` で回し、その赤の割合は下の「門の温め」にある。`--preheat 0` だと計測中の JIT が `all_instrs` で 500 前後、`dmc` で 40〜50 残り、上の「数十を超える ROM の差は読まない」に当たる ROM を門が読んでいた。
 
 門の温め（runner と同じ image の器、`--rounds 8 --warmup 300 --frames 1500 --fail-over 10`、ae55ab2）:
 
@@ -145,6 +145,7 @@ dotnet fsi tools/bench/ab.fsx main HEAD --cpu 2 --aot
 - 温まるまでの遅れは、この門では見えない。JIT で起動してすぐの速さを変える変更は、`--preheat 0` か `2` でも比べる
 - 足した版の all_instrs は +1.5 % で、門に届かない。1 フレームが長い ROM では、決まった量の遅れは小さな割合になる
 - コアがさらに速くなって同じ版どうしで赤が出たら、往復や 10 % の線より先に `--preheat` を測り直す
+- `--preheat 10` でも足りなくなった（ee496ed）。`4-scanline_timing` を 24 走行すると、1 走行ごとの最良の中央は `--preheat` 10 で 3,468 ns、20 で 3,091 ns、40 で 1,022 ns、160 で 1,021 ns（Windows の手元、JIT）。門は 40 で回す
 
 `--preheat 2` で `allocBytesPerFrame` の値は変わる（nestest 464 → 624 B/f、all_instrs 13.3 → 11.9、dmc 256.4 → 0.2）。理由は確かめていない。確保量の門は `instr.fsx` の数で見るので、この値は門に効かない。
 

@@ -44,6 +44,7 @@ type IdleWatch() =
     member val Wait = 64 with get, set
     member val NextStart = 0.0 with get, set
     member val Skips = 0 with get, set
+    member val LoopNotes: int[] = Array.zeroCreate QuietCpu.LoopNotes with get
 
 #endif
 module NesMachine =
@@ -564,22 +565,92 @@ module NesMachine =
 
                     n > 0
 
-    let private skipStatusPoll (machine: NesMachine) (watch: IdleWatch) : bool =
+    [<Literal>]
+    let private CountedCheckEvery = 16
+
+    let private skipCountedPollAt (machine: NesMachine) (back: uint16) : int =
+        let cpu = machine.Cpu
+        let shape = Bus.countedPollShape machine.Bus (cpu.PC - back)
+
+        if
+            shape = 0
+            || not (quietCpu cpu)
+            || machine.Bus.Tap.Active
+            || not (OpcodeTable.allBuiltIn ())
+        then
+            0
+        else
+            let period = shape &&& 0xFF
+            let count = byte (shape >>> 24)
+            let inCell = count = 0xCEuy
+            let onX = count = 0xCAuy || count = 0xE8uy
+            let down = inCell || count = 0xCAuy || count = 0x88uy
+
+            let value =
+                if inCell then
+                    machine.Bus.Ram.[Bus.countedCell machine.Bus (cpu.PC - back)]
+                elif onX then
+                    cpu.X
+                else
+                    cpu.Y
+
+            let left = int ((if down then value else 0uy - value) - 1uy)
+            let room = Bus.idleRoom machine.Bus
+            let n = min left ((min room (Bus.statusPollRoom machine.Bus shape)) / period)
+
+            if back <> 0us then
+                if n >= 2 then 1 else CountedCheckEvery
+            elif n > 0 then
+                let next = if down then value - byte n else value + byte n
+                cpu.A <- machine.Bus.PpuLive.Status &&& byte (shape >>> 8)
+
+                if inCell then
+                    machine.Bus.Ram.[Bus.countedCell machine.Bus cpu.PC] <- next
+                    machine.Bus.IdleTaint <- machine.Bus.IdleTaint + 1
+                elif onX then
+                    cpu.X <- next
+                else
+                    cpu.Y <- next
+
+                Bus.skipIdleCycles machine.Bus (n * period)
+                cpu.Cycles <- cpu.Cycles + float (n * period)
+                1
+            else
+                CountedCheckEvery
+
+    let private skipCountedPoll (machine: NesMachine) (op: byte) : int =
+        let back = Bus.countedPollBack machine.Bus op machine.Cpu.PC
+
+        if back < 0 then
+            0
+        else
+            skipCountedPollAt machine (uint16 back)
+
+    let private skipStatusPoll (machine: NesMachine) (watch: IdleWatch) : int =
         let op = machine.Ctx.LastOpcode
         let taint = machine.Bus.IdleTaint
 
         if taint = watch.PollTaint then
-            false
+            0
         else
             let near =
                 ((op = 0xADuy || op = 0x2Cuy) && skipStatusPollAt machine 3us)
                 || (op = 0x29uy && skipStatusPollAt machine 5us)
 
             if near then
-                true
+                1
             else
-                watch.PollTaint <- taint
-                (op &&& 0x1Fuy) = 0x10uy && skipStatusPollAt machine 0us
+                let counted = skipCountedPoll machine op
+
+                if counted > 0 then
+                    counted
+                else
+                    watch.PollTaint <- taint
+
+                    if (op &&& 0x1Fuy) = 0x10uy && skipStatusPollAt machine 0us then
+                        1
+                    else
+                        0
 
     let private watchable (op: byte) : bool =
         op <> 0x00uy
@@ -681,19 +752,24 @@ module NesMachine =
     let idleCheckWatching (machine: NesMachine) (watch: IdleWatch) (target: uint64) (steps: int) : int =
         if frameCount machine >= target then
             steps + IdleCheckEvery
-        elif skipStatusPoll machine watch then
-            steps + 1
-        elif watch.Pc >= 0 then
-            if watchIdle machine watch then
+        else
+            let polled = skipStatusPoll machine watch
+
+            if polled > 0 then
+                steps + polled
+            elif watch.Pc >= 0 then
+                if watchIdle machine watch then
+                    steps + 1
+                else
+                    steps + IdleCheckEvery
+            elif skipIdleLoop machine || machine.Ctx.LastOpcode = 0xA5uy then
                 steps + 1
             else
-                steps + IdleCheckEvery
-        elif skipIdleLoop machine || machine.Ctx.LastOpcode = 0xA5uy then
-            steps + 1
-        elif watchIdle machine watch then
-            steps + 1
-        else
-            steps + IdleCheckEvery
+                let near = QuietCpu.skipLoop machine.Ctx machine.Bus watch.LoopNotes
+
+                if near > 0 then steps + near
+                elif watchIdle machine watch then steps + 1
+                else steps + IdleCheckEvery
 
     [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
     let idleCheck (machine: NesMachine) (target: uint64) (steps: int) : int =

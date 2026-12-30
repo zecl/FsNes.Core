@@ -125,6 +125,69 @@ let ``パレットを差し替えると、強調の表も作り直す`` () =
     pixel second 0 |> should equal (Palette.tinted false Palette.rgbPpu).[64 + 0x21]
 
 [<Fact>]
+let ``1 行ごとに白黒と強調を切り替えても、行の途中で絵を取り始めても、色の番号から引き直した画と同じ`` () =
+    let rng = System.Random 2001
+    let chr = Array.zeroCreate<byte> 0x2000
+    rng.NextBytes chr
+
+    let build (colors: uint32[]) =
+        let b = PpuBus(chr, Horizontal)
+        b.Palette <- colors
+        b
+
+    let shown = build Palette.nesColors
+    let indexes = build (Array.init 64 uint32)
+    let ppu = PpuState.create ()
+    let plainPpu = PpuState.create ()
+
+    let writeBoth (address: int) (value: byte) =
+        shown.Write(uint16 address, value)
+        indexes.Write(uint16 address, value)
+
+    for address in 0x2000..0x23FF do
+        writeBoth address (byte (rng.Next 256))
+
+    for i in 0..255 do
+        let value = byte (rng.Next 256)
+        ppu.Oam.[i] <- value
+        plainPpu.Oam.[i] <- value
+
+    let table = Palette.tinted false Palette.nesColors
+    let seen = System.Collections.Generic.HashSet<byte>()
+
+    for frame in 0..3 do
+        for i in 0..31 do
+            writeBoth (0x3F00 + i) (byte (rng.Next 64))
+
+        for line in 0..239 do
+            let tint = byte (rng.Next 8 <<< 5) ||| byte (rng.Next 2)
+            let split = if rng.Next 3 = 0 then rng.Next(1, 31) else 0
+
+            for state, bus, mask in [ ppu, shown, 0x1Euy ||| tint; plainPpu, indexes, 0x1Euy ] do
+                state.Scanline <- line
+                state.Cycle <- 0
+                state.Mask <- mask
+
+                if split > 0 then
+                    runTo (split * 8) state bus
+                    PpuBackground.catchUpFetch state bus split |> ignore
+
+                runTo 256 state bus
+
+            seen.Add tint |> ignore
+            let keep = if tint &&& 1uy <> 0uy then 0x30 else 0x3F
+
+            for x in 0..255 do
+                let at = line * 256 + x
+
+                let want = table.[int (tint >>> 5) * 64 + (int plainPpu.FrameBuffer.[at] &&& keep)]
+
+                if ppu.FrameBuffer.[at] <> want then
+                    failwithf "frame=%d line=%d x=%d tint=%02X" frame line x tint
+
+    seen.Count |> should equal 16
+
+[<Fact>]
 let ``行の途中で切り替えると、書いたドットの 2 つ前から色が変わる`` () =
     let b = bus ()
     let ppu = lineStart 0x00uy

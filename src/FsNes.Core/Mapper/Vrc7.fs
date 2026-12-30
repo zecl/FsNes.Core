@@ -59,6 +59,21 @@ module Vrc7 =
                 PrgRamEnable = value &&& 0x80uy <> 0uy }
         | _ -> state
 
+    let holds (v: Vrc.Variant) (state: State) (addr: uint16) (value: byte) : bool =
+        let sub = Vrc.regIndex v addr
+
+        match Vrc.regGroup addr with
+        | 0x8000 -> (if sub = 0 then state.Prg0 else state.Prg1) = (int value &&& 0x3F)
+        | 0x9000 when sub = 0 -> state.Prg2 = (int value &&& 0x3F)
+        | group when group >= 0xA000 && group <= 0xD000 -> state.Chr.[((group - 0xA000) >>> 12) * 2 + sub] = int value
+        | _ -> false
+
+    let movesPrg (v: Vrc.Variant) (addr: uint16) : bool =
+        match Vrc.regGroup addr with
+        | 0x8000 -> true
+        | 0x9000 -> Vrc.regIndex v addr = 0
+        | _ -> false
+
     let cpuRead (state: State) (cart: Cartridge) (addr: uint16) : byte =
         let numBank8 = max 1 (cart.PrgRom.Length / Bank8)
         let a = int addr

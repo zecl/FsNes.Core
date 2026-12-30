@@ -130,6 +130,73 @@ type Fme75BAudio() =
 
         level <- sum
 
+    let pass (ticks: int) =
+        let mutable k = ticks
+
+        for ch in 0..2 do
+            let p = max 1 (period ch)
+            let t = tones.[ch]
+            let first = max 1 (p - t.Counter)
+
+            tones.[ch] <-
+                if k < first then
+                    { t with Counter = t.Counter + k }
+                else
+                    let rest = k - first
+                    let flips = 1 + rest / p
+
+                    { Counter = rest % p
+                      High = if flips &&& 1 = 1 then not t.High else t.High }
+
+        let np = 2 * max 1 (int registers.[6] &&& 0x1F)
+        let firstNoise = max 1 (np - noiseCounter)
+
+        if k < firstNoise then
+            noiseCounter <- noiseCounter + k
+        else
+            let rest = k - firstNoise
+
+            for _ in 0 .. rest / np do
+                noise <- (noise >>> 1) ||| (((noise ^^^ (noise >>> 3)) &&& 1) <<< 16)
+
+            noiseCounter <- rest % np
+
+        let ep = max 1 (int registers.[11] ||| (int registers.[12] <<< 8))
+
+        while k > 0 && (envelopeAt < EnvelopeRest || not (envelopeStops ())) do
+            let d = max 1 (ep - envelopeCounter)
+
+            if k < d then
+                envelopeCounter <- envelopeCounter + k
+                k <- 0
+            else
+                k <- k - d
+                envelopeCounter <- 0
+                envelopeAt <- (envelopeAt + 1) &&& 63
+
+    let quietTicks () =
+        let mutable quiet = 1 <<< 30
+        let mutable noiseHeard = false
+        let mutable envelopeHeard = false
+
+        for ch in 0..2 do
+            let v = volume ch
+
+            if v <> 0 then
+                if not (toneMuted ch) then
+                    quiet <- min quiet (max 1 (period ch) - tones.[ch].Counter)
+
+                noiseHeard <- noiseHeard || not (noiseMuted ch)
+                envelopeHeard <- envelopeHeard || v >= 16
+
+        if noiseHeard then
+            quiet <- min quiet (2 * max 1 (int registers.[6] &&& 0x1F) - noiseCounter)
+
+        if envelopeHeard && (envelopeAt < EnvelopeRest || not (envelopeStops ())) then
+            quiet <- min quiet (max 1 (int registers.[11] ||| (int registers.[12] <<< 8)) - envelopeCounter)
+
+        max 1 quiet
+
     member _.Write(addr: uint16, value: byte) =
         match int addr &&& 0xE000 with
         | 0xC000 ->
@@ -163,52 +230,35 @@ type Fme75BAudio() =
 
     member _.Advance(cycles: int) =
         let total = prescaler + cycles
-        let mutable k = total / 16
         prescaler <- total % 16
 
-        if k > 0 then
-            for ch in 0..2 do
-                let p = max 1 (period ch)
-                let t = tones.[ch]
-                let first = max 1 (p - t.Counter)
-
-                tones.[ch] <-
-                    if k < first then
-                        { t with Counter = t.Counter + k }
-                    else
-                        let rest = k - first
-                        let flips = 1 + rest / p
-
-                        { Counter = rest % p
-                          High = if flips &&& 1 = 1 then not t.High else t.High }
-
-            let np = 2 * max 1 (int registers.[6] &&& 0x1F)
-            let firstNoise = max 1 (np - noiseCounter)
-
-            if k < firstNoise then
-                noiseCounter <- noiseCounter + k
-            else
-                let rest = k - firstNoise
-
-                for _ in 0 .. rest / np do
-                    noise <- (noise >>> 1) ||| (((noise ^^^ (noise >>> 3)) &&& 1) <<< 16)
-
-                noiseCounter <- rest % np
-
-            let ep = max 1 (int registers.[11] ||| (int registers.[12] <<< 8))
-
-            while k > 0 && (envelopeAt < EnvelopeRest || not (envelopeStops ())) do
-                let d = max 1 (ep - envelopeCounter)
-
-                if k < d then
-                    envelopeCounter <- envelopeCounter + k
-                    k <- 0
-                else
-                    k <- k - d
-                    envelopeCounter <- 0
-                    envelopeAt <- (envelopeAt + 1) &&& 63
-
+        if total >= 16 then
+            pass (total / 16)
             mix ()
+
+    member _.AdvanceThrough(cycles: int, volume: int, marks: int[], from: int, upto: int) : unit =
+        let mutable passed = 0
+        let mutable next = quietTicks ()
+
+        for i in from .. upto - 1 do
+            let ticks = (prescaler + marks.[i]) / 16
+
+            if ticks >= next then
+                pass (ticks - passed)
+                mix ()
+                passed <- ticks
+                next <- ticks + quietTicks ()
+
+            marks.[i] <- level * volume
+
+        let total = prescaler + cycles
+        prescaler <- total % 16
+
+        if total / 16 > passed then
+            pass (total / 16 - passed)
+
+            if total / 16 >= next then
+                mix ()
 
     member _.Level: int = level
 
