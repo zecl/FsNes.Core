@@ -22,7 +22,9 @@ A blazing fast, accurate NES / Famicom emulator core written in F#.
 
 ![One F# core runs on .NET, in C# apps, in the browser, in RetroArch and in your own tools](docs/images/one-core.svg)
 
-Play it in your browser: **coming soon** <!-- TODO: swap for the link once the site is public -->
+Play it in your browser: **[zecl.dev](https://zecl.dev/en/works/fs-nes-emulator/play/)**
+
+<a href="https://zecl.dev/en/works/fs-nes-emulator/play/"><img src="docs/images/browser-play.gif" width="380" alt="FsNes.Core running in the browser. Mario grabs a mushroom in World 1-1 while a piano keyboard lights up with the music"></a>
 
 ## Why FsNes.Core
 

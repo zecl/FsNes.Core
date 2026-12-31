@@ -22,7 +22,9 @@ F# で書いた、爆速で正確な NES（ファミコン）エミュレータ�
 
 ![F# で書いた 1 つのコアが、.NET、C# のアプリ、ブラウザ、RetroArch、自作のツールで動く](docs/images/one-core.svg)
 
-ブラウザで遊べるエミュレータ: **近日公開** <!-- TODO: サイトを公開したらリンクに替える -->
+ブラウザで遊べるエミュレータ: **[zecl.dev](https://zecl.dev/works/fs-nes-emulator/play/)**
+
+<a href="https://zecl.dev/works/fs-nes-emulator/play/"><img src="docs/images/browser-play.gif" width="380" alt="FsNes.Core がブラウザで動いている画面。1-1 でマリオがキノコを取り、曲に合わせて鍵盤が光る"></a>
 
 ## FsNes.Core を選ぶ理由
 
